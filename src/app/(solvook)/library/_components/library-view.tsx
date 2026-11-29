@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, FileImage, Loader2, RotateCcw, X } from 'lucide-react'
-import { StudioContainer, StudioEmptyState } from '@/components/design-system'
+import { StudioEmptyState } from '@/components/design-system'
 import { StudioListPagination } from '@/components/design-system/studio-list-pagination'
 import { useListQuery } from '@/hooks/use-list-query'
 import { formatMarketRefundLastDay } from '@/lib/market-refund-rules'
@@ -373,7 +373,8 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
   }
 
   return (
-    <StudioContainer className="py-8 sm:py-10">
+    // 바깥 폭·여백은 공통 틀(library/layout.tsx → 마이페이지 틀)이 준다.
+    <div>
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-bold text-[var(--studio-ink)] sm:text-3xl">자료 보관함</h1>
         <div ref={subjectMenuRef} className="relative">
@@ -817,6 +818,6 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
           </Dialog>
         )
       })()}
-    </StudioContainer>
+    </div>
   )
 }
