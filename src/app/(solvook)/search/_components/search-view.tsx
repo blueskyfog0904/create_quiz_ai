@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition, type MouseEvent } from 'rea
 import { useRouter } from 'next/navigation'
 import { ChevronDown, Loader2, RotateCcw, X } from 'lucide-react'
 import MarketSamplePreviewDialog from '@/components/market/market-sample-preview-dialog'
-import { StudioContainer, StudioEmptyState } from '@/components/design-system'
+import { StudioContainer, StudioEmptyState, StudioSegmentedControl } from '@/components/design-system'
 import { StudioListPagination } from '@/components/design-system/studio-list-pagination'
 import { MarketItemCard } from '@/components/market/market-item-card'
 import type { MarketSearchResult, MarketSearchSort } from '@/lib/market-search-server'
@@ -173,12 +173,13 @@ export function SearchView({ subject, q, result, selections, sort, facetLabels }
                       aria-haspopup="true"
                       aria-expanded={open}
                       onClick={() => setOpenFacetKey(open ? null : facet.key)}
-                      className={`inline-flex min-h-10 items-center gap-1 rounded-lg border bg-[var(--studio-surface)] px-3.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] ${
+                      // 고른 값이 있는 필터는 강조 색 테두리·옅은 바탕(홈 버튼·꼬리표와 같은 색)
+                      className={`inline-flex min-h-10 items-center gap-1 rounded-lg border-[1.5px] px-3.5 text-sm font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] ${
                         selectedCount > 0
-                          ? 'border-[var(--studio-ink)] font-bold text-[var(--studio-ink)]'
+                          ? 'border-[var(--studio-primary)] bg-[var(--studio-primary-soft)] text-[var(--studio-primary)]'
                           : disabled
-                            ? 'cursor-not-allowed border-[var(--studio-border)] font-medium text-[var(--studio-muted)] opacity-50'
-                            : 'border-[var(--studio-control-border)] font-medium text-[var(--studio-muted)] hover:border-[var(--studio-ink)] hover:text-[var(--studio-ink)]'
+                            ? 'cursor-not-allowed border-[var(--studio-border)] bg-[var(--studio-surface)] text-[var(--studio-muted)] opacity-50'
+                            : 'border-[var(--studio-border)] bg-[var(--studio-surface)] text-[var(--studio-text)] hover:border-[var(--studio-primary)] hover:text-[var(--studio-ink)]'
                       }`}
                     >
                       {facetLabels[facet.key]}
@@ -218,18 +219,7 @@ export function SearchView({ subject, q, result, selections, sort, facetLabels }
         ) : null}
         <div className="ml-auto flex items-center gap-2">
           {isPending && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin text-[var(--studio-muted)]" />}
-          <select
-            value={sort}
-            onChange={(event) => pushWith({ sort: event.target.value as MarketSearchSort })}
-            aria-label="정렬"
-            className="min-h-10 rounded-[var(--studio-radius-control)] border border-[var(--studio-control-border)] bg-[var(--studio-surface)] px-3 text-sm text-[var(--studio-ink)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
-          >
-            {SORT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+          <StudioSegmentedControl label="정렬" options={SORT_OPTIONS} value={sort} onChange={(next) => pushWith({ sort: next })} />
         </div>
       </div>
 

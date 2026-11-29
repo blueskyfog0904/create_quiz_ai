@@ -52,6 +52,17 @@
   --admin-sidebar-accent-text: #c3b9f5;
 }
 
+/* 회원 화면의 선택 칸(정렬·표시 개수 등): 브라우저 기본 화살표 대신 직접 그린 화살표를 오른쪽 여백과 함께 둔다.
+   층(@layer) 밖에 두어 px-3 같은 유틸리티보다 오른쪽 안쪽 여백이 우선한다. */
+.studio-select {
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236a708a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
+}
+
 @layer base {
   .studio-theme {
     min-height: 100%;

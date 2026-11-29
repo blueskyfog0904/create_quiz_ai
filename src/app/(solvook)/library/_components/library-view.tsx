@@ -450,7 +450,7 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
             setSort(event.target.value as SortOption)
             setPage(1)
           }}
-          className={`${controlClassName} sm:ml-auto`}
+          className={`${controlClassName} studio-select sm:ml-auto`}
           aria-label="정렬"
         >
           <option value="latest">최근 구매 순</option>

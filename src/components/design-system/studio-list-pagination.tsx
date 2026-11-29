@@ -1,7 +1,7 @@
 'use client'
 
-import { useId } from 'react'
 import { StudioPagination } from './studio-pagination'
+import { StudioSegmentedControl } from './studio-segmented-control'
 import { LIST_PAGE_SIZES } from '@/lib/list-pagination'
 
 export function StudioListPagination({
@@ -14,7 +14,6 @@ export function StudioListPagination({
   onPageSizeChange: (size: number) => void
   getPageHref?: (page: number) => string
 }) {
-  const id = useId()
   const totalPages = Math.ceil(totalCount / pageSize)
   return (
     // studio-theme은 색·글꼴 토큰만 쓰고, 페이지 껍데기용 min-height:100%·배경은 끈다(짧은 목록에서 회색 칸이 늘어나지 않게).
@@ -22,10 +21,13 @@ export function StudioListPagination({
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <p aria-live="polite">총 {totalCount.toLocaleString()}개{totalCount > 0 ? ` · ${page} / ${totalPages} 페이지` : ''}</p>
         <div className="flex items-center gap-2">
-          <label htmlFor={id}>표시 개수</label>
-          <select id={id} value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))} className="min-h-11 rounded-md border border-input bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {LIST_PAGE_SIZES.map((size) => <option key={size} value={size}>{size}개</option>)}
-          </select>
+          <span aria-hidden="true">표시 개수</span>
+          <StudioSegmentedControl
+            label="표시 개수"
+            options={LIST_PAGE_SIZES.map((size) => ({ value: size as number, label: `${size}개` }))}
+            value={pageSize}
+            onChange={onPageSizeChange}
+          />
         </div>
       </div>
       {totalPages > 1 && <StudioPagination page={page} totalPages={totalPages} onPageChange={onPageChange} getPageHref={getPageHref} />}

@@ -172,7 +172,7 @@ export function MarketReviewsSection({ itemId, isLoggedIn, reviews, sort }: Mark
             value={sort}
             onChange={(event) => handleSortChange(event.target.value as MarketReviewSort)}
             aria-label="후기 정렬"
-            className="min-h-10 rounded-[var(--studio-radius-control)] border border-[var(--studio-control-border)] bg-[var(--studio-surface)] px-3 text-sm text-[var(--studio-ink)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
+            className="studio-select min-h-10 rounded-[var(--studio-radius-control)] border border-[var(--studio-control-border)] bg-[var(--studio-surface)] px-3 text-sm text-[var(--studio-ink)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
           >
             <option value="latest">작성일순</option>
             <option value="helpful">도움순</option>

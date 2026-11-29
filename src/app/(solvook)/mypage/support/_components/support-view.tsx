@@ -254,7 +254,7 @@ export function SupportView({ tickets, categories, userId, texts, faqLink = null
               value={selectedCategoryId}
               onChange={(e) => setSelectedCategoryId(e.target.value)}
               aria-describedby={selectedCategoryHelpId}
-              className={controlClassName}
+              className={`${controlClassName} studio-select`}
               required
             >
               <option value="" disabled>{texts.categoryPlaceholder}</option>
@@ -365,7 +365,7 @@ export function SupportView({ tickets, categories, userId, texts, faqLink = null
                           id={`edit-category-${ticket.id}`}
                           value={editCategoryId}
                           onChange={(e) => setEditCategoryId(e.target.value)}
-                          className={controlClassName}
+                          className={`${controlClassName} studio-select`}
                         >
                           <option value="" disabled>{texts.categoryPlaceholder}</option>
                           {categories.map((category) => (

@@ -184,7 +184,7 @@ function HistoryFilterBar({
           value={values.category}
           aria-label={categoryLabel}
           onChange={(event) => onChange({ ...values, category: event.target.value })}
-          className={controlClassName}
+          className={`${controlClassName} studio-select`}
         >
           {categoryOptions.map((option) => (
             <option key={option.value} value={option.value}>
