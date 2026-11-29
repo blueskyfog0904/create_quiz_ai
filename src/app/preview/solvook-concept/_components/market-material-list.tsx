@@ -19,8 +19,11 @@ export interface MarketMaterialListItem {
   ratingCount: number
   // 자료 등록일(이름은 DB 상품 표시 설정). 없으면 그 줄을 그리지 않는다.
   registeredAt?: { label: string; text: string } | null
+  // 인기 순위(1부터). 있으면 표지 왼쪽 위에 순위 리본을 건다.
+  rank?: number
 }
 
+// 표지 크기·맞춤은 카테고리 상품 목록(market-item-list-row)과 같다(72×96, 자르지 않음).
 function Thumbnail({ item }: { item: MarketMaterialListItem }) {
   if (item.thumbnailUrl) {
     return (
@@ -28,15 +31,38 @@ function Thumbnail({ item }: { item: MarketMaterialListItem }) {
       <img
         src={item.thumbnailUrl}
         alt=""
-        className="h-[79px] w-[56px] rounded-[var(--studio-radius-control)] border border-[var(--studio-border)] object-cover"
+        className="h-[96px] w-[72px] rounded-[var(--studio-radius-control)] border border-[var(--studio-border)] object-contain"
       />
     )
   }
 
   return (
-    <div className="flex h-[79px] w-[56px] items-center justify-center rounded-[var(--studio-radius-control)] border border-dashed border-[var(--studio-border)] bg-[var(--studio-background)] text-[var(--studio-muted)]">
+    <div className="flex h-[96px] w-[72px] items-center justify-center rounded-[var(--studio-radius-control)] border border-dashed border-[var(--studio-border)] bg-[var(--studio-background)] text-[var(--studio-muted)]">
       <FileImage aria-hidden="true" className="h-4 w-4" />
     </div>
+  )
+}
+
+// 인기 순위 리본: 표지 왼쪽 위에 걸린 책갈피 모양. 1~3위는 금·은·동, 4위부터는 사이트 강조 색. 1위에만 왕관.
+const RANK_RIBBON_COLORS = ['#F2A900', '#9AA1AD', '#B9713F']
+
+function RankRibbon({ rank }: { rank: number }) {
+  return (
+    <>
+      {rank === 1 ? (
+        <svg aria-hidden="true" viewBox="0 0 20 13" className="absolute left-[7px] top-[-15px] h-[13px] w-5">
+          <path fill={RANK_RIBBON_COLORS[0]} d="M1 12 0 3l5 4 5-7 5 7 5-4-1 9z" />
+        </svg>
+      ) : null}
+      <span className="absolute left-[5px] top-[-3px] h-[31px] w-6">
+        <svg aria-hidden="true" viewBox="0 0 24 31" className="block h-full w-full drop-shadow-[0_1px_1px_rgb(0_0_0/0.25)]">
+          <path fill={RANK_RIBBON_COLORS[rank - 1] ?? 'var(--studio-primary)'} d="M0 0h24v31l-12-7-12 7z" />
+        </svg>
+        <span className="absolute inset-x-0 top-[3px] text-center text-xs font-extrabold leading-[1.4] text-white [font-variant-numeric:tabular-nums]">
+          {rank}
+        </span>
+      </span>
+    </>
   )
 }
 
@@ -68,8 +94,11 @@ export function MarketMaterialList({
       <ul role="list" className="divide-y divide-[var(--studio-border)]">
         {items.map((item) => (
           <li key={item.id} className="group relative px-4 py-5 transition-colors hover:bg-[var(--studio-primary-soft)] sm:px-5">
-            <div className="grid grid-cols-[56px_minmax(0,1fr)] items-start gap-x-3 gap-y-3 md:grid-cols-[56px_minmax(0,1fr)_auto] md:gap-x-5">
-              <Thumbnail item={item} />
+            <div className="grid grid-cols-[72px_minmax(0,1fr)] items-start gap-x-3 gap-y-3 md:grid-cols-[72px_minmax(0,1fr)_auto] md:gap-x-5">
+              <div className="relative">
+                <Thumbnail item={item} />
+                {item.rank ? <RankRibbon rank={item.rank} /> : null}
+              </div>
 
               <div className="min-w-0">
                 <Link

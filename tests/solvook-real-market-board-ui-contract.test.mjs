@@ -72,11 +72,11 @@ test('board results keep one semantic list and one shared market sample preview 
   assert.match(rows, /sampleTriggerRef\.current = event\.currentTarget/)
   assert.match(rows, /<ul\b/)
   assert.match(rows, /role="list"/)
-  assert.match(rows, /md:grid-cols-\[56px_minmax\(0,1fr\)_auto\]/)
+  assert.match(rows, /md:grid-cols-\[72px_minmax\(0,1fr\)_auto\]/)
   assert.equal(
-    rows.match(/h-\[79px\] w-\[56px\]/g)?.length ?? 0,
+    rows.match(/h-\[96px\] w-\[72px\]/g)?.length ?? 0,
     2,
-    'real and fallback thumbnails must share the compact Solvook dimensions'
+    'real and fallback thumbnails must share the category list dimensions (72x96)'
   )
   assert.doesNotMatch(rows, /md:h-\[132px\]/)
   assert.match(

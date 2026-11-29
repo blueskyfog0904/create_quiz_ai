@@ -9,6 +9,7 @@ import {
   type MarketHomePopularItem,
   type MarketHomeRenderedPeriod,
 } from '@/lib/market-home'
+import { formatMarketItemRegisteredAt } from '@/lib/market-item-options'
 import type { WorkspaceSubject } from '@/lib/workspace-subject'
 import { MarketMaterialList } from '../market-material-list'
 import { ExpandToggle } from './expand-toggle'
@@ -25,6 +26,8 @@ interface PopularDownloadsSliderProps {
   collapsedLimit?: number | null
   expandLabel?: string | null
   collapseLabel?: string | null
+  // 자료 등록일 이름(DB 상품 표시 설정). null 이면 날짜를 보이지 않는다(숨김·읽기 실패).
+  registeredAtLabel?: string | null
 }
 
 export function PopularDownloadsSlider({
@@ -36,6 +39,7 @@ export function PopularDownloadsSlider({
   collapsedLimit = null,
   expandLabel = null,
   collapseLabel = null,
+  registeredAtLabel = null,
 }: PopularDownloadsSliderProps) {
   const listId = useId()
   const [selectedDays, setSelectedDays] = useState<number | null>(null)
@@ -75,8 +79,10 @@ export function PopularDownloadsSlider({
           <div id={listId}>
             <MarketMaterialList
               subject={subject}
-              items={visible.map((item) => ({
+              // 순위는 고른 기간의 순서 그대로(접힌 목록은 앞에서부터 자른 것이라 번호가 이어진다)
+              items={visible.map((item, index) => ({
                 id: item.id,
+                rank: index + 1,
                 title: item.title,
                 thumbnailUrl: item.thumbnailUrl,
                 detailHref: `/items/${item.id}?subject=${subject}`,
@@ -89,6 +95,9 @@ export function PopularDownloadsSlider({
                 startingPriceCredits: item.startingPriceCredits,
                 ratingAverage: item.ratingAverage,
                 ratingCount: item.ratingCount,
+                registeredAt: registeredAtLabel
+                  ? { label: registeredAtLabel, text: formatMarketItemRegisteredAt(item.createdAt) }
+                  : null,
               }))}
             />
           </div>

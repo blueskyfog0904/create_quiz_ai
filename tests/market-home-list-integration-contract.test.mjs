@@ -24,7 +24,7 @@ test('home popular and recent sections reuse the Solvook board list rows', () =>
   assert.match(sections, /<MarketMaterialList/)
 
   assert.match(shared, /<ul role="list"/)
-  assert.match(shared, /md:grid-cols-\[56px_minmax\(0,1fr\)_auto\]/)
+  assert.match(shared, /md:grid-cols-\[72px_minmax\(0,1fr\)_auto\]/)
   assert.match(shared, /startingPriceCredits/)
   assert.match(shared, /ratingAverage/)
   assert.match(shared, /MarketSamplePreviewDialog/)

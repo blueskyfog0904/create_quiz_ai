@@ -11,8 +11,8 @@ test('popular downloads reuse the same responsive list rows as the board', async
   ])
 
   assert.match(popular, /<MarketMaterialList/)
-  assert.match(shared, /grid-cols-\[56px_minmax\(0,1fr\)\]/)
-  assert.match(shared, /md:grid-cols-\[56px_minmax\(0,1fr\)_auto\]/)
+  assert.match(shared, /grid-cols-\[72px_minmax\(0,1fr\)\]/)
+  assert.match(shared, /md:grid-cols-\[72px_minmax\(0,1fr\)_auto\]/)
   assert.doesNotMatch(popular, /grid-cols-2|lg:grid-cols-4|setInterval|pageSize/)
 })
 
