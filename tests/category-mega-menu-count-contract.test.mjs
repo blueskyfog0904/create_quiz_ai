@@ -23,6 +23,11 @@ test('메가메뉴는 상품 수가 있을 때만 왼쪽 목록과 같은 형식
   const countSpan = /<span className=\{`whitespace-nowrap \$\{(?:item\.itemCount > 0|hasItems) \? 'font-semibold text-\[var\(--studio-primary\)\]' : 'text-\[var\(--studio-muted\)\]'\}`\}>\(\{\(?item\.itemCount(?: \?\? 0\))?\.toLocaleString\(\)\}\)<\/span>/
   assert.match(menu, countSpan)
   assert.match(read('src/components/market/MarketCategorySidebar.tsx'), countSpan)
+  // '더 자세히 찾기'도 같은 규칙: 수는 강조 색, 선택 안 된 빈 칸은 흐린 글자
+  const finder = read('src/app/(solvook)/categories/[id]/_components/category-items-view.tsx')
+  assert.match(finder, countSpan)
+  assert.match(finder, /return item\.itemCount > 0 \? 'font-medium text-\[var\(--studio-ink\)\]' : 'text-\[var\(--studio-muted\)\]'/)
+  assert.equal(finder.match(/\$\{finderIdleTone\(item\)\} hover:/g).length, 2)
 })
 
 test('메가메뉴는 트리 형태 전용 주소로 읽고, 예전 형태 응답이면 오류 없이 메뉴를 숨긴다', () => {

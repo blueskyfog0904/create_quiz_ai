@@ -62,12 +62,19 @@ function buildFinderRows(
   return rows
 }
 
+// 선택 안 된 칸의 글자색: 자료가 1개라도 있으면 진하게, 0개면 흐리게(메가메뉴·왼쪽 목록과 같은 규칙).
+// 수를 읽지 못했으면(itemCount 없음) 보통 글자색 그대로.
+function finderIdleTone(item: MarketCategoryNodeSummary): string {
+  if (item.itemCount === undefined) return 'text-[var(--studio-text)]'
+  return item.itemCount > 0 ? 'font-medium text-[var(--studio-ink)]' : 'text-[var(--studio-muted)]'
+}
+
 function FinderLabel({ item }: { item: MarketCategoryNodeSummary }) {
   return (
     <span className="break-keep">
       {item.title}
       {item.itemCount !== undefined ? (
-        <> <span className="whitespace-nowrap text-[var(--studio-muted)]">({item.itemCount.toLocaleString()})</span></>
+        <> <span className={`whitespace-nowrap ${item.itemCount > 0 ? 'font-semibold text-[var(--studio-primary)]' : 'text-[var(--studio-muted)]'}`}>({item.itemCount.toLocaleString()})</span></>
       ) : null}
     </span>
   )
@@ -112,7 +119,7 @@ function DetailFinder({
               className={`flex min-h-12 grow basis-[calc(50%-1px)] items-center justify-center bg-[var(--studio-surface)] px-3 py-2 text-center text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--studio-focus-ring)] md:basis-[calc(100%/var(--finder-columns)-1px)] ${
                 active
                   ? 'font-semibold text-[var(--studio-primary)]'
-                  : 'text-[var(--studio-text)] hover:bg-[var(--studio-background)] hover:text-[var(--studio-ink)]'
+                  : `${finderIdleTone(item)} hover:bg-[var(--studio-background)] hover:text-[var(--studio-ink)]`
               }`}
             >
               <FinderLabel item={item} />
@@ -136,7 +143,7 @@ function DetailFinder({
                 className={`flex min-h-10 min-w-28 flex-1 items-center justify-center rounded-md border border-[var(--studio-border)] bg-[var(--studio-surface)] px-3 py-1.5 text-center text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] ${
                   active
                     ? 'font-semibold text-[var(--studio-primary)]'
-                    : 'text-[var(--studio-text)] hover:bg-[var(--studio-background)] hover:text-[var(--studio-ink)]'
+                    : `${finderIdleTone(item)} hover:bg-[var(--studio-background)] hover:text-[var(--studio-ink)]`
                 }`}
               >
                 <FinderLabel item={item} />
