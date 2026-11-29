@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { getRequestAuthUserId } from '@/lib/request-auth'
@@ -8,6 +7,7 @@ import { getListPagination } from '@/lib/list-pagination'
 import { StudioEmptyState } from '@/components/design-system/studio-empty-state'
 import { NotificationListItemBody } from '@/components/notifications/notification-item'
 import { getMemberNotificationTexts } from '@/lib/member-notifications-server'
+import { NotificationsPagination } from './_components/notifications-pagination'
 
 export const metadata: Metadata = {
   title: '알림',
@@ -26,14 +26,11 @@ function formatKoreanDateTime(value: string) {
   })
 }
 
-const pageLinkClassName =
-  'inline-flex min-h-11 items-center rounded-[var(--studio-radius-control)] border border-[var(--studio-control-border)] bg-[var(--studio-surface)] px-4 text-sm font-medium text-[var(--studio-ink)] outline-none transition-colors hover:border-[var(--studio-primary-border)] hover:text-[var(--studio-primary)] focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]'
-
 // 조회만 한다. 읽음 처리는 헤더 벨이 맡는다.
 export default async function MypageNotificationsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>
+  searchParams: Promise<{ page?: string; pageSize?: string }>
 }) {
   await connection()
   const userId = await getRequestAuthUserId()
@@ -51,8 +48,9 @@ export default async function MypageNotificationsPage({
     throw new Error(countError.message)
   }
 
-  const { page: requestedPage } = await searchParams
-  const pagination = getListPagination(count ?? 0, requestedPage, undefined)
+  // 쪽·표시 개수는 다른 목록과 같은 주소 규칙(page·pageSize, 20/50개)
+  const { page: requestedPage, pageSize: requestedPageSize } = await searchParams
+  const pagination = getListPagination(count ?? 0, requestedPage, requestedPageSize)
 
   const { data: notifications, error } = await supabase
     .from('notifications')
@@ -83,34 +81,20 @@ export default async function MypageNotificationsPage({
       ) : (
         <ul className="mt-6 divide-y divide-[var(--studio-border)] rounded-[var(--studio-radius-card)] border border-[var(--studio-border)] bg-[var(--studio-surface)]">
           {(notifications ?? []).map((notification) => (
-            <li key={notification.id} className="px-4 py-4 sm:px-5">
+            <li key={notification.id} className="flex flex-col justify-between gap-2 px-4 py-4 sm:flex-row sm:items-start sm:gap-6 sm:px-5">
               <NotificationListItemBody
                 notification={notification}
                 memberLabel={memberLabel}
                 createdAtLabel={notification.created_at ? formatKoreanDateTime(notification.created_at) : null}
-                linkClassName="font-semibold text-[var(--studio-primary)] outline-none transition-colors hover:text-[var(--studio-primary-hover)] focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
+                linkClassName="inline-flex min-h-8 items-center rounded-full bg-[var(--studio-primary-soft)] px-3 font-semibold text-[var(--studio-primary)] outline-none transition-colors hover:text-[var(--studio-primary-hover)] focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
               />
             </li>
           ))}
         </ul>
       )}
 
-      {pagination.totalPages > 1 ? (
-        <nav aria-label="알림 페이지" className="mt-6 flex items-center justify-between gap-3">
-          {pagination.page > 1 ? (
-            <Link href={`/mypage/notifications?page=${pagination.page - 1}`} className={pageLinkClassName}>
-              이전
-            </Link>
-          ) : <span />}
-          <p className="text-sm text-[var(--studio-muted)]">
-            {pagination.page} / {pagination.totalPages} 페이지
-          </p>
-          {pagination.page < pagination.totalPages ? (
-            <Link href={`/mypage/notifications?page=${pagination.page + 1}`} className={pageLinkClassName}>
-              다음
-            </Link>
-          ) : <span />}
-        </nav>
+      {pagination.totalCount > 0 ? (
+        <NotificationsPagination page={pagination.page} pageSize={pagination.pageSize} totalCount={pagination.totalCount} />
       ) : null}
     </div>
   )

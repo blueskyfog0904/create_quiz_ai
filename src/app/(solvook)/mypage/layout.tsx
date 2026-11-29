@@ -10,7 +10,7 @@ export default async function MypageLayout({ children }: { children: ReactNode }
   const restrictionLabel = (await isRequestMemberRestricted()) ? (await getMemberSuspensionPolicyCached())?.texts.noticeTitle ?? null : null
   return (
     <StudioContainer className="py-8 sm:py-10">
-      <div className="lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-10">
+      <div className="lg:grid lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:gap-10">
         <MypageSideNav restrictionLabel={restrictionLabel} />
         <div className="min-w-0">{children}</div>
       </div>

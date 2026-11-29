@@ -45,6 +45,7 @@ export function NotificationBellItemBody({ notification, memberLabel }: { notifi
 }
 
 // /mypage/notifications 목록 한 항목의 글(조회만). 날짜 글은 부르는 쪽이 만든다(한국 시간).
+// 줄 구조는 결제 내역 목록과 같다: 왼쪽 제목·내용, 오른쪽 날짜·바로가기. 부르는 쪽 li 가 가로 배치(sm 이상)를 준다.
 export function NotificationListItemBody({
   notification,
   memberLabel,
@@ -58,13 +59,15 @@ export function NotificationListItemBody({
 }) {
   return (
     <>
-      <p className="text-base font-semibold text-[var(--studio-ink)] break-keep">
-        <NotificationHeadTag type={notification.type} memberLabel={memberLabel} />
-        {notification.title}
-      </p>
-      <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--studio-text)]">{notification.message}</p>
-      <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--studio-muted)]">
-        {createdAtLabel ? <span>{createdAtLabel}</span> : null}
+      <div className="min-w-0">
+        <p className="text-base font-semibold text-[var(--studio-ink)] break-keep">
+          <NotificationHeadTag type={notification.type} memberLabel={memberLabel} />
+          {notification.title}
+        </p>
+        <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--studio-text)]">{notification.message}</p>
+      </div>
+      <p className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--studio-muted)] sm:flex-col sm:items-end sm:gap-y-2">
+        {createdAtLabel ? <span className="whitespace-nowrap tabular-nums">{createdAtLabel}</span> : null}
         {notification.link ? (
           <Link href={notification.link} className={linkClassName}>
             바로가기 →

@@ -248,10 +248,16 @@ test('the mypage notifications page lists only my rows, paginated, and never wri
   assert.equal([...page.matchAll(/\.eq\('user_id', userId\)/g)].length, 2)
   // 최신순, 한 쪽 분량만 읽는다.
   assert.match(page, /\.order\('created_at', \{ ascending: false \}\)/)
-  assert.match(page, /getListPagination\(count \?\? 0, requestedPage, undefined\)/)
+  // 쪽·표시 개수는 다른 목록과 같은 주소 규칙(page·pageSize)과 같은 부품(StudioListPagination)을 쓴다.
+  assert.match(page, /getListPagination\(count \?\? 0, requestedPage, requestedPageSize\)/)
   assert.match(page, /\.range\(pagination\.offset, pagination\.offset \+ pagination\.pageSize - 1\)/)
-  assert.match(page, /\?page=\$\{pagination\.page - 1\}/)
-  assert.match(page, /\?page=\$\{pagination\.page \+ 1\}/)
+  assert.match(page, /<NotificationsPagination page=\{pagination\.page\} pageSize=\{pagination\.pageSize\} totalCount=\{pagination\.totalCount\} \/>/)
+  const pager = read('../src/app/(solvook)/mypage/notifications/_components/notifications-pagination.tsx')
+  assert.match(pager, /<StudioListPagination/)
+  assert.match(pager, /getPageHref=\{\(next\) => hrefWith\(\{ page: next \}\)\}/)
+  assert.match(pager, /onPageSizeChange=\{\(size\) => router\.push\(hrefWith\(\{ pageSize: size, page: 1 \}\)\)\}/)
+  // 쪽 나누기 부품도 조회만 한다.
+  assert.doesNotMatch(pager, /fetch\(|\.update\(|\.insert\(|\.delete\(/)
   // 조회만 한다. 읽음 처리·쓰기 경로가 없다.
   assert.doesNotMatch(page, /\.update\(|\.insert\(|\.delete\(|\.upsert\(|\.rpc\(|fetch\(|is_read/)
 
