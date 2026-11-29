@@ -13,6 +13,8 @@
   --studio-focus-ring: color-mix(in srgb, var(--studio-primary) 75%, transparent);
   --studio-success: #63cdb7;
   --studio-highlight: #f46d5e;
+  /* 경고 문구(장바구니 잔액 부족 안내) */
+  --studio-danger: #e5484d;
   --studio-highlight-text: color-mix(in srgb, var(--studio-highlight) 75%, black);
   --studio-highlight-soft: color-mix(in srgb, var(--studio-highlight) 12%, transparent);
   /* 보너스·추가 증정 금액(흰 바탕에서 읽히는 진한 초록) */

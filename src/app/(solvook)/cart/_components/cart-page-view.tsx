@@ -62,6 +62,8 @@ export interface CartPageViewProps {
 
 export function CartPageView({ count, isEmpty, upcomingNotice, list, panel, bar, barVisible }: CartPageViewProps) {
   return (
+    // 바탕은 홈·상세와 같은 옅은 회색(studio-theme) — 줄 카드와 결제 칸이 흰 카드로 떠 보인다.
+    <div className="studio-theme min-h-screen">
     <StudioContainer className={cn('pt-8 sm:pt-10', barVisible ? 'pb-32' : 'pb-16')}>
       {!isEmpty ? (
         <a
@@ -97,5 +99,6 @@ export function CartPageView({ count, isEmpty, upcomingNotice, list, panel, bar,
       )}
       {!isEmpty ? bar : null}
     </StudioContainer>
+    </div>
   )
 }

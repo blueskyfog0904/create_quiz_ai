@@ -6,6 +6,12 @@ const ITEM_KO = '00000000-0000-4000-8000-0000000000a1'
 const ITEM_EN = '00000000-0000-4000-8000-0000000000a2'
 const HIDDEN_BOARD = '00000000-0000-4000-8000-0000000000b1'
 
+// 표지 주소 도구는 저장 경로를 그대로 주소로 바꾸는 가짜로 둔다
+const MARKET_IMAGES = {
+  MARKET_THUMBNAIL_EMBED: 'thumbnail_image:market_images(storage_path)',
+  toMarketThumbnailUrl: (_client, source) => (source.thumbnail_image ? `https://img.example/${source.thumbnail_image.storage_path}` : null),
+}
+
 const cart = load('src/lib/market-cart-server.ts', {
   'server-only': {},
   'next/server': { NextResponse },
@@ -16,6 +22,7 @@ const cart = load('src/lib/market-cart-server.ts', {
   '@/lib/market-purchase-info': {},
   '@/lib/market-purchase-policy-server': {},
   '@/lib/footer-content-server': {},
+  '@/lib/market-images': MARKET_IMAGES,
 })
 
 // 게시판이 숨김(is_visible=false)이어도 상세 링크는 상품 상태만으로 정한다.
@@ -77,7 +84,26 @@ test('빈 목록은 조회 없이 빈 결과, 조회 실패는 링크 없이 돌
     '@/lib/market-purchase-info': {},
     '@/lib/market-purchase-policy-server': {},
     '@/lib/footer-content-server': {},
+    '@/lib/market-images': MARKET_IMAGES,
   }, errors)
   assert.equal((await withErrors.getMarketCartDetailHrefs(failing.client, [ITEM_KO])).size, 0)
   assert.equal(errors.length, 1)
+})
+
+test('장바구니 표지는 같은 공개 조건으로 읽고, 그림이 없는 상품·조회 실패는 빈 표지로 둔다', async () => {
+  const db = createFakeAdmin(({ table }) => {
+    if (table !== 'market_items') throw new Error(`unexpected table ${table}`)
+    return { data: [{ id: ITEM_KO, thumbnail_image: { storage_path: 'covers/a.png' } }, { id: ITEM_EN, thumbnail_image: null }], error: null }
+  })
+  const thumbnails = await cart.getMarketCartThumbnails(db.client, [ITEM_KO, ITEM_EN])
+  assert.deepEqual(Object.fromEntries(thumbnails), { [ITEM_KO]: 'https://img.example/covers/a.png' })
+  const [{ ops }] = db.calls
+  assert.deepEqual(op(ops, 'in'), ['in', 'id', [ITEM_KO, ITEM_EN]])
+  assert.deepEqual(op(ops, 'eq'), ['eq', 'status', 'published'])
+  assert.deepEqual(op(ops, 'is'), ['is', 'deleted_at', null])
+
+  const empty = createFakeAdmin(() => { throw new Error('no query expected') })
+  assert.equal((await cart.getMarketCartThumbnails(empty.client, [])).size, 0)
+  const failing = createFakeAdmin(() => ({ data: null, error: { code: '500' } }))
+  assert.equal((await cart.getMarketCartThumbnails(failing.client, [ITEM_KO])).size, 0)
 })

@@ -314,7 +314,7 @@ export function PurchasePolicyForm({ initial }: { initial: MarketPurchasePolicyA
                       <div className="flex justify-between gap-2 text-xs text-[var(--studio-muted)]">
                         <span>
                           {key === 'cartInsufficientNotice'
-                            ? `잔액이 부족할 때 결제 칸 위쪽에 보입니다. ${MARKET_SHORTFALL_PLACEHOLDER} 에 부족한 크레딧 수가 들어갑니다. 결제 동의 내용에는 들지 않습니다.`
+                            ? `잔액이 부족할 때 결제 칸 위쪽에 보입니다. ${MARKET_SHORTFALL_PLACEHOLDER} 에 부족한 크레딧 수가 들어갑니다. 그 수와 바로 뒤 낱말(예: 크레딧)은 강조 색으로, 나머지 문장은 빨간색으로 보입니다. 결제 동의 내용에는 들지 않습니다.`
                             : '잔액이 부족할 때 결제 칸·고정 막대의 버튼 이름입니다(충전 페이지로 가는 버튼·잔액을 다시 읽는 버튼). 결제 동의 내용에는 들지 않습니다.'}
                         </span>
                         <span>{charLength(value)}/{MARKET_CART_INSUFFICIENT_MAX[key]}</span>

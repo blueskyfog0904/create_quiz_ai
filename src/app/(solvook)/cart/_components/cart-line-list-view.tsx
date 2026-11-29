@@ -1,15 +1,17 @@
 'use client'
 
 import Link from 'next/link'
-import { X } from 'lucide-react'
+import { FileImage, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { MarketCartItem } from '@/lib/market-cart-server'
 import type { WorkspaceSubject } from '@/lib/workspace-subject'
 import { formatCartCredits } from '@/lib/cart-checkout-panel'
 import { resolveCartLineOptionTitle } from '@/lib/cart-line-title'
+import { cn } from '@/lib/utils'
 
 // 11번 6-1 표시 부품: 장바구니 줄 목록. 선택 값은 껍데기가 든다(이 부품 안에 선택 상태 없음).
+// 줄마다 카드 하나(낱개 카드): 선택한 줄은 강조 색 테두리·옅은 바탕, 표지 그림, 구성 꼬리표(전체 패키지는 진한 색).
 
 const SUBJECT_GROUPS: { subject: WorkspaceSubject | null; label: string }[] = [
   { subject: 'korean', label: '국어' },
@@ -72,21 +74,53 @@ export function CartLineListView({
     // 19번: 묶음 줄 이름이 꼬리표와 같으면 한 번만 보인다(빈 이름은 지금처럼 숨김)
     const lineOptionTitle = resolveCartLineOptionTitle(item.targetKind, lineTag, item.optionTitle)
 
+    const selected = item.purchasable && item.isSelected
+
     return (
-      <li key={item.id} data-conflict-line={conflicted ? 'true' : undefined} className="flex items-start gap-2 py-4 sm:gap-3">
+      <li
+        key={item.id}
+        data-conflict-line={conflicted ? 'true' : undefined}
+        data-selected={selected ? 'true' : undefined}
+        className={cn(
+          'flex items-center gap-1 rounded-[var(--studio-radius-card)] border-[1.5px] px-1.5 py-2.5 transition-colors sm:gap-2 sm:px-2.5 sm:py-3',
+          selected
+            ? 'border-[var(--studio-primary)] bg-[color-mix(in_srgb,var(--studio-primary)_4%,var(--studio-surface))] shadow-[0_6px_18px_rgb(105_80_229/0.10)]'
+            : 'border-[var(--studio-border)] bg-[var(--studio-surface)]'
+        )}
+      >
         <label className={ROW_CHECKBOX_LABEL_CLASS}>
           <Checkbox
-            checked={item.purchasable && item.isSelected}
+            checked={selected}
             disabled={!item.purchasable || locked}
             onCheckedChange={(checked) => onToggle([item.id], checked === true)}
             aria-label={`${title} 선택`}
+            className="data-[state=checked]:border-[var(--studio-primary)] data-[state=checked]:bg-[var(--studio-primary)]"
           />
         </label>
-        <div className="min-w-0 flex-1 py-1">
-          <p className="text-xs font-semibold text-[var(--studio-muted)]">
+        {item.thumbnailUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- 관리자가 올린 표지 그림 주소를 그대로 쓴다(홈·카테고리 목록과 같음)
+          <img
+            src={item.thumbnailUrl}
+            alt=""
+            className="h-16 w-12 shrink-0 rounded-[var(--studio-radius-control)] border border-[var(--studio-border)] bg-[var(--studio-surface)] object-contain"
+          />
+        ) : (
+          <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-[var(--studio-radius-control)] border border-dashed border-[var(--studio-border)] bg-[var(--studio-background)] text-[var(--studio-muted)]">
+            <FileImage aria-hidden="true" className="h-4 w-4" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1 py-1 pl-1.5">
+          <p
+            className={cn(
+              'inline-block rounded-[var(--studio-radius-control)] px-2 py-0.5 text-xs font-bold',
+              item.targetKind === 'bundle'
+                ? 'bg-[var(--studio-ink)] text-white'
+                : 'bg-[var(--studio-primary-soft)] text-[var(--studio-primary)]'
+            )}
+          >
             {lineTag}
           </p>
-          <p className="mt-1 break-keep font-bold leading-6 text-[var(--studio-ink)]">
+          <p className="mt-1.5 break-keep font-bold leading-6 text-[var(--studio-ink)]">
             {item.detailHref ? (
               <Link
                 href={item.detailHref}
@@ -112,7 +146,7 @@ export function CartLineListView({
             <p className="mt-2 text-xs text-[var(--studio-muted)]">보유한 자료 가격을 뺀 차액으로 구매합니다.</p>
           ) : null}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1">
+        <div className="flex shrink-0 flex-col items-end gap-1 self-stretch justify-between">
           <button
             type="button"
             onClick={() => onRemove([item.id])}
@@ -123,7 +157,7 @@ export function CartLineListView({
             <X aria-hidden="true" className="h-4 w-4" />
           </button>
           {item.chargedCredits !== null ? (
-            <div className="text-right">
+            <div className="pb-1 pr-1.5 text-right">
               {isUpgradePrice ? (
                 <p className="text-xs text-[var(--studio-muted)] line-through">{formatCartCredits(item.originalCredits ?? 0)}</p>
               ) : null}
@@ -140,7 +174,7 @@ export function CartLineListView({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-ink)] pb-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex min-h-11 cursor-pointer items-center gap-1 text-sm font-semibold text-[var(--studio-ink)]">
           <span className="grid size-11 place-items-center">
             <Checkbox
@@ -163,11 +197,11 @@ export function CartLineListView({
           return null
         }
         return (
-          <section key={group.label} aria-label={`${group.label} 자료`} className="mt-4">
-            <h2 className="text-sm font-extrabold text-[var(--studio-ink)]">
+          <section key={group.label} aria-label={`${group.label} 자료`} className="mt-3">
+            <h2 className="px-1 text-sm font-extrabold text-[var(--studio-ink)]">
               {group.label} <span className="font-semibold text-[var(--studio-muted)]">{groupItems.length}</span>
             </h2>
-            <ul className="divide-y divide-[var(--studio-border)] border-b border-[var(--studio-border)]">
+            <ul className="mt-2.5 flex flex-col gap-2.5">
               {groupItems.map(renderItem)}
             </ul>
           </section>

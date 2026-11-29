@@ -330,6 +330,17 @@ test('미리보기 키 파일 = 스크립트 A 초안(생성기가 같은 원본
   assert.equal(keys.market.cartChargeButtonLabel, '크레딧 충전하기')
   assert.equal(keys.market.cartBalanceRecheckLabel, '잔액 다시 확인')
   assert.equal(consentLib.fillMarketShortfall(keys.market.cartInsufficientNotice, 11600), '보유 크레딧이 11,600 크레딧 부족합니다. 충전한 뒤 결제해 주세요.')
+  // 화면은 조각으로 그린다: 부족한 수 + 바로 뒤 낱말만 강조 조각
+  assert.deepEqual(consentLib.splitMarketShortfall(keys.market.cartInsufficientNotice, 11600), [
+    { text: '보유 크레딧이 ', emphasis: false },
+    { text: '11,600 크레딧', emphasis: true },
+    { text: ' 부족합니다. 충전한 뒤 결제해 주세요.', emphasis: false },
+  ])
+  assert.deepEqual(consentLib.splitMarketShortfall('{부족크레딧}크레딧이 모자랍니다', -5), [
+    { text: '0크레딧이', emphasis: true },
+    { text: ' 모자랍니다', emphasis: false },
+  ])
+  assert.deepEqual(consentLib.splitMarketShortfall('잔액이 부족합니다', 100), [{ text: '잔액이 부족합니다', emphasis: false }])
   for (const bad of ['', '줄\n바꿈', '{모름} 부족', 'x'.repeat(201)]) {
     assert.equal(consentLib.readMarketCartInsufficientTexts({ ...keys.market, cartInsufficientNotice: bad }), null, bad)
   }
@@ -345,7 +356,7 @@ test('미리보기 키 파일 = 스크립트 A 초안(생성기가 같은 원본
     assert.equal(consentLib.readMarketCartInsufficientTexts(missing), null, key)
   }
   const shell = read('src/app/(solvook)/cart/_components/cart-view.tsx')
-  assert.match(shell, /insufficientNotice=\{decision\.state === 'insufficient' && view\.cartInsufficientTexts\n\s+\? fillMarketShortfall\(view\.cartInsufficientTexts\.notice, total - view\.balance\) : null\}/)
+  assert.match(shell, /insufficientNotice=\{decision\.state === 'insufficient' && view\.cartInsufficientTexts\n\s+\? splitMarketShortfall\(view\.cartInsufficientTexts\.notice, total - view\.balance\) : null\}/)
   assert.match(shell, /charge=\{decision\.state === 'insufficient' && decision\.primaryEnabled \? \{ href: CHARGE_HREF, label: decision\.primaryLabel \} : null\}/)
   assert.match(shell, /insufficientLabels: view\.cartInsufficientTexts\n\s+\? \{ charge: view\.cartInsufficientTexts\.chargeLabel, recheck: view\.cartInsufficientTexts\.recheckLabel \} : null,/)
   assert.match(read('src/app/(solvook)/cart/_components/cart-page-view.tsx'), /<Link href=\{charge\.href\}>\{charge\.label\}<\/Link>/)

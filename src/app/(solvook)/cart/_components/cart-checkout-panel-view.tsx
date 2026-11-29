@@ -11,7 +11,7 @@ import { MarketLegacyConsent } from '@/components/checkout/market-legacy-consent
 import { cn } from '@/lib/utils'
 import type { CheckoutPanelMode } from '@/lib/checkout-panel-layout'
 import { CHECKOUT_PANEL_STICKY_TOP } from '@/lib/checkout-panel-layout'
-import type { MarketCartTexts } from '@/lib/checkout-consent'
+import type { MarketCartTexts, MarketShortfallPart } from '@/lib/checkout-consent'
 import type { MarketPurchaseLink } from '@/lib/market-purchase-info'
 import {
   formatCartCredits,
@@ -73,7 +73,8 @@ export interface CartCheckoutPanelViewProps {
   onSecondary: () => void
   chargeHref: string
   // 잔액 부족일 때만: DB 안내 문장({부족크레딧} 채움). 없으면 줄을 그리지 않는다.
-  insufficientNotice: string | null
+  // 잔액 부족 안내(조각). 강조 조각(부족한 수 + 바로 뒤 낱말)은 사이트 강조 색, 나머지는 경고 색.
+  insufficientNotice: MarketShortfallPart[] | null
 }
 
 export function CartCheckoutPanelView({
@@ -202,7 +203,13 @@ export function CartCheckoutPanelView({
         </div>
         {/* 잔액 부족 충전 안내(위 영역 — 아래 묶음 높이를 바꾸지 않음). 주 버튼은 충전 페이지 링크. */}
         {insufficientNotice ? (
-          <p className="mt-2 break-keep text-sm font-semibold leading-6 text-[var(--studio-ink)]">{insufficientNotice}</p>
+          <p className="mt-2 break-keep text-sm font-semibold leading-6 text-[var(--studio-danger)]">
+            {insufficientNotice.map((part, index) => (
+              part.emphasis
+                ? <strong key={index} className="font-extrabold text-[var(--studio-primary)]">{part.text}</strong>
+                : <span key={index}>{part.text}</span>
+            ))}
+          </p>
         ) : null}
         {reloadFailed ? (
           <Button type="button" variant="brandOutline" className="mt-2 min-h-11" data-checkout-focus="reload" onClick={onReload}>

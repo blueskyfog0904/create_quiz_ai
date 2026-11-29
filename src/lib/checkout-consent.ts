@@ -539,6 +539,28 @@ export function readMarketCartInsufficientTexts(value: unknown): MarketCartInsuf
   }
 }
 
+export interface MarketShortfallPart {
+  text: string
+  // 부족한 수와 바로 뒤 낱말(예: "11,600 크레딧") — 화면에서 강조 색으로 보인다
+  emphasis: boolean
+}
+
+// 부족 안내 문구를 조각으로 나눈다. 자리표시에 넣은 수와 그 바로 뒤 낱말 하나까지가 강조 조각이다.
+export function splitMarketShortfall(template: string, shortfall: number): MarketShortfallPart[] {
+  const amount = Math.max(shortfall, 0).toLocaleString('ko-KR')
+  const parts: MarketShortfallPart[] = []
+  template.split(MARKET_SHORTFALL_PLACEHOLDER).forEach((chunk, index) => {
+    if (index === 0) {
+      if (chunk) parts.push({ text: chunk, emphasis: false })
+      return
+    }
+    const unit = chunk.match(/^ ?\S+/)?.[0] ?? ''
+    parts.push({ text: amount + unit, emphasis: true })
+    if (chunk.length > unit.length) parts.push({ text: chunk.slice(unit.length), emphasis: false })
+  })
+  return parts
+}
+
 export function fillMarketShortfall(template: string, shortfall: number): string {
-  return template.split(MARKET_SHORTFALL_PLACEHOLDER).join(Math.max(shortfall, 0).toLocaleString('ko-KR'))
+  return splitMarketShortfall(template, shortfall).map((part) => part.text).join('')
 }

@@ -19,7 +19,8 @@ import {
 } from '@/lib/checkout-consent'
 
 // 11번 6-5: 결제 버튼 바로 위 공통 동의 부품(장바구니 결제 칸·충전 화면·관리자 미리보기).
-//   ☐ [필수] {consentTitle}   [세부 항목]
+//   ☐ [필수] {consentTitle}
+//   [세부 항목 자세히 보기]
 //   요약 줄 전부(늘 보임 — 줄이거나 흐리게 하지 않는다)
 // 체크 값은 부르는 쪽(껍데기)이 든다(제어 값). 이 부품 안의 상태는 창 열림·보기 펼침뿐이다.
 // 색은 CSS 변수(--consent-ink·--consent-muted·--consent-line·--consent-ring)만 쓴다. 부르는 쪽이 값을 준다.
@@ -109,30 +110,29 @@ export function CheckoutConsent({
 
   return (
     <div role="group" aria-labelledby={titleId} className={cn('min-w-0 text-[var(--consent-ink)]', className)}>
-      <div className="flex min-w-0 items-start gap-1">
-        <label htmlFor={topId} className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-start gap-2 py-2.5 has-[:disabled]:cursor-not-allowed">
-          <ConsentCheck
-            id={topId}
-            checked={topChecked}
-            disabled={disabled}
-            describedBy={summaryId}
-            onChange={() => onCheckedKeysChange(allChecked ? [] : [...itemKeys])}
-          />
-          <span id={titleId} className="min-w-0 break-keep text-sm font-bold leading-5">
-            {CHECKOUT_CONSENT_REQUIRED_MARK} {consent.consentTitle}
-          </span>
-        </label>
-        <button
-          ref={detailsButtonRef}
-          type="button"
-          onClick={() => setDialogOpen(true)}
-          aria-haspopup="dialog"
-          aria-label={`세부 항목, ${itemKeys.length}개 중 ${checkedCount}개 동의`}
-          className="inline-flex min-h-11 shrink-0 items-center px-1 text-sm font-semibold text-[var(--consent-ink)] underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--consent-ring)]"
-        >
-          세부 항목
-        </button>
-      </div>
+      <label htmlFor={topId} className="flex min-h-11 min-w-0 cursor-pointer items-start gap-2 py-2.5 has-[:disabled]:cursor-not-allowed">
+        <ConsentCheck
+          id={topId}
+          checked={topChecked}
+          disabled={disabled}
+          describedBy={summaryId}
+          onChange={() => onCheckedKeysChange(allChecked ? [] : [...itemKeys])}
+        />
+        <span id={titleId} className="min-w-0 break-keep text-sm font-bold leading-5">
+          {CHECKOUT_CONSENT_REQUIRED_MARK} {consent.consentTitle}
+        </span>
+      </label>
+      {/* 세부 항목 창을 여는 버튼은 제목 줄 바로 아래(요약 줄과 같은 들여쓰기) */}
+      <button
+        ref={detailsButtonRef}
+        type="button"
+        onClick={() => setDialogOpen(true)}
+        aria-haspopup="dialog"
+        aria-label={`세부 항목 자세히 보기, ${itemKeys.length}개 중 ${checkedCount}개 동의`}
+        className="ml-7 inline-flex min-h-11 items-center text-sm font-semibold text-[var(--consent-ink)] underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-[var(--consent-ring)]"
+      >
+        세부 항목 자세히 보기
+      </button>
       <ul id={summaryId} className="space-y-1 break-keep pl-7 text-sm leading-6 text-[var(--consent-ink)]">
         {consent.consentSummary.map((line, index) => (
           <li key={index} className="relative before:absolute before:-left-3 before:content-['·']">{line}</li>

@@ -11,6 +11,7 @@ import {
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import type { WorkspaceSubject } from '@/lib/workspace-subject'
+import { MARKET_THUMBNAIL_EMBED, toMarketThumbnailUrl, type MarketThumbnailSource } from '@/lib/market-images'
 import type { MarketPurchaseNotice } from '@/lib/market-purchase-policy'
 import { buildMarketPurchaseInfo, type MarketPurchaseLink } from '@/lib/market-purchase-info'
 import { readMarketPurchaseConsentUncached, type MarketPurchaseConsentRead } from '@/lib/market-purchase-policy-server'
@@ -37,6 +38,8 @@ export interface MarketCartItem {
   createdAt: string
   // 상세가 열리는 상품만 링크를 준다(게시·활성 상품 + 공개 메뉴, 같은 과목). 그 외는 null.
   detailHref: string | null
+  // 표지 그림 주소(상세가 열리는 상품만). 없거나 읽지 못하면 null — 빈 표지 자리를 그린다.
+  thumbnailUrl: string | null
   // 11번 6-3: 함께 살 수 없는 선택 미리 막기(evaluate_market_targets 값 그대로 — DB 결제 6단계와 같은 판정에 쓴다)
   categorySlug: string | null
   includesPdf: boolean
@@ -198,6 +201,37 @@ export async function getMarketCartDetailHrefs(db: SupabaseClient, itemIds: stri
   return hrefs
 }
 
+// 장바구니 줄의 표지 그림(화면 표시 전용 — 가격·구매 가능 판정과 무관). 상세 링크와 같은 공개 조건만 읽는다.
+// 읽지 못하면 표지 없이 장바구니를 보여 준다.
+export async function getMarketCartThumbnails(db: SupabaseClient, itemIds: string[]): Promise<Map<string, string>> {
+  const thumbnails = new Map<string, string>()
+  if (itemIds.length === 0) {
+    return thumbnails
+  }
+
+  try {
+    const { data: items, error: itemsError } = await db
+      .from('market_items')
+      .select(`id, ${MARKET_THUMBNAIL_EMBED}`)
+      .in('id', itemIds)
+      .eq('status', 'published')
+      .eq('is_active', true)
+      .is('deleted_at', null)
+    if (itemsError) {
+      console.error('[MarketCart] thumbnail lookup failed', { code: itemsError.code })
+      return thumbnails
+    }
+
+    for (const item of (items ?? []) as unknown as (MarketThumbnailSource & { id: string })[]) {
+      const url = toMarketThumbnailUrl(db, item)
+      if (url) thumbnails.set(item.id, url)
+    }
+  } catch (error) {
+    console.error('[MarketCart] thumbnail lookup failed', { message: error instanceof Error ? error.message : String(error) })
+  }
+  return thumbnails
+}
+
 export async function getMarketCartView(userId: string): Promise<MarketCartView> {
   const db = cartDb()
   const { data, error } = await db
@@ -231,10 +265,11 @@ export async function getMarketCartView(userId: string): Promise<MarketCartView>
     evaluated = evaluation as EvaluatedTarget[]
   }
 
-  const detailHrefs = await getMarketCartDetailHrefs(
-    db,
-    [...new Set(evaluated.flatMap((target) => (target.itemId ? [target.itemId] : [])))]
-  )
+  const itemIds = [...new Set(evaluated.flatMap((target) => (target.itemId ? [target.itemId] : [])))]
+  const [detailHrefs, thumbnails] = await Promise.all([
+    getMarketCartDetailHrefs(db, itemIds),
+    getMarketCartThumbnails(db, itemIds),
+  ])
   const [snapshot, consentRead, footerContent] = await Promise.all([
     getCreditBalanceSnapshot(userId),
     readCartConsent(),
@@ -262,6 +297,7 @@ export async function getMarketCartView(userId: string): Promise<MarketCartView>
         isSelected: row.is_selected,
         createdAt: row.created_at,
         detailHref: target.itemId ? detailHrefs.get(target.itemId) ?? null : null,
+        thumbnailUrl: target.itemId ? thumbnails.get(target.itemId) ?? null : null,
         categorySlug: target.categorySlug ?? null,
         includesPdf: target.includesPdf === true,
       }

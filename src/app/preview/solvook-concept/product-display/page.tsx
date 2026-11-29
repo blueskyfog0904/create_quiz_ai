@@ -66,7 +66,7 @@ export default async function ProductDisplayPreviewPage({ searchParams }: Produc
     id: `${example.item.id}-cart-${n}`, targetKind: 'bundle', targetId: example.bundle.id, itemId: example.item.id, workspaceSubject: 'korean',
     itemTitle: example.item.title, optionTitle, categoryName: null, purchasable: true, reason: null, partiallyOwned: false,
     originalCredits: example.bundle.priceCredits, chargedCredits: example.bundle.priceCredits, isSelected: true, createdAt: example.item.created_at,
-    detailHref: null, categorySlug: null, includesPdf: false,
+    detailHref: null, thumbnailUrl: null, categorySlug: null, includesPdf: false,
   })
 
   return (

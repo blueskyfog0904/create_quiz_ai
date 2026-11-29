@@ -47,7 +47,7 @@ import {
   type CheckoutReceiptData,
   type CheckoutRequestBody,
 } from '@/lib/cart-checkout-panel'
-import { fillMarketShortfall } from '@/lib/checkout-consent'
+import { splitMarketShortfall } from '@/lib/checkout-consent'
 import { CartLineListView, getCartItemTitle } from './cart-line-list-view'
 import { CartCheckoutPanelView } from './cart-checkout-panel-view'
 import { CART_BAR_HEIGHT, CartCheckoutBar, CartPageView } from './cart-page-view'
@@ -666,7 +666,7 @@ export function CartView({ initialView, upcomingNotice }: CartViewProps) {
             onSecondary={onSecondary}
             chargeHref={CHARGE_HREF}
             insufficientNotice={decision.state === 'insufficient' && view.cartInsufficientTexts
-              ? fillMarketShortfall(view.cartInsufficientTexts.notice, total - view.balance) : null}
+              ? splitMarketShortfall(view.cartInsufficientTexts.notice, total - view.balance) : null}
           />
         )}
         bar={(
