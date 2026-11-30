@@ -619,6 +619,7 @@ export function CartView({ initialView, upcomingNotice }: CartViewProps) {
             locked={listLocked}
             conflictLineIds={conflictIds}
             previousCredits={previousCredits}
+            alreadyOwnedNotice={view.purchaseExtraTexts?.cartAlreadyOwnedNotice ?? null}
             onToggle={(ids, isSelected) => void updateSelection(ids, isSelected)}
             onToggleAll={() => void updateSelection(selectableItems.map((item) => item.id), !allSelected)}
             onRemove={(ids) => void removeItems(ids)}
@@ -684,6 +685,7 @@ export function CartView({ initialView, upcomingNotice }: CartViewProps) {
       <MarketPurchaseCompleteDialog
         result={purchaseComplete}
         libraryHref={resolveMarketLibraryHref(purchaseComplete?.orders.map((order) => order.workspaceSubject) ?? [])}
+        periodTexts={view.purchaseExtraTexts}
         onClose={() => setCompleteQueue(dequeueComplete)}
       />
     </>

@@ -30,6 +30,12 @@ import {
 import type { AdminMarketOrder, AdminMarketOrderListResult } from '@/lib/admin-orders-server'
 import { DETAIL_ITEM_CLASS, DETAIL_MUTED_CLASS, DetailList, DetailSection, FILTER_SELECT_CLASS, formatDateTime } from './orders-client'
 import { MarketExceptionRefundDialog } from './market-exception-refund-dialog'
+import {
+  buildMarketDownloadExtensionTarget,
+  MarketDownloadExtensionDialog,
+  type MarketDownloadExtensionTarget,
+} from './market-download-extension-dialog'
+import { formatMarketRefundLastDay } from '@/lib/market-refund-rules'
 
 // 상품이 판매 화면에서 내려가 있으면 그 사실을 알린다(숨김은 구매자 다운로드를 막지 않는다).
 function itemStateNote(item: AdminMarketOrder['item']) {
@@ -74,6 +80,8 @@ export function MarketOrdersClient() {
   const [loaded, setLoaded] = useState<{ key: string; data: AdminMarketOrderListResult | null; error: string | null } | null>(null)
   const [selectedOrder, setSelectedOrder] = useState<AdminMarketOrder | null>(null)
   const [exceptionOrderId, setExceptionOrderId] = useState<string | null>(null)
+  // 28번 6-3: [기한 다시 열기] 창
+  const [extensionTarget, setExtensionTarget] = useState<MarketDownloadExtensionTarget | null>(null)
   // 예외 환불 뒤 목록을 다시 읽는 신호
   const [reloadToken, setReloadToken] = useState(0)
 
@@ -263,6 +271,41 @@ export function MarketOrdersClient() {
                   ]} />
                 </DetailSection>
 
+                {/* 28번 6-3: 그 주문에 고정된 세 숫자·처음 받은 시각·지금 기한. 기한 없는 주문은 [기한 다시 열기] 대상이 아니다. */}
+                <DetailSection title="다운로드 기한">
+                  {selectedOrder.downloadPeriod.expiresAt ? (
+                    <DetailList rows={[
+                      ['지금 기한', (
+                        <span key="v" className="flex flex-wrap items-center gap-2">
+                          {formatMarketRefundLastDay(selectedOrder.downloadPeriod.expiresAt)}
+                          {selectedOrder.downloadPeriod.expired
+                            ? <AdminStatusBadge tone="danger" label={labelOf(MARKET_DOWNLOAD_BLOCK_REASON_LABELS, 'download_period_expired')} />
+                            : null}
+                        </span>
+                      )],
+                      ['처음 받은 시각', selectedOrder.downloadPeriod.firstAt ? formatDateTime(selectedOrder.downloadPeriod.firstAt) : '아직 받지 않음'],
+                      ['보관 일수', selectedOrder.downloadPeriod.holdDays != null ? formatCount(selectedOrder.downloadPeriod.holdDays, '일') : '-'],
+                      ['받은 뒤 일수', selectedOrder.downloadPeriod.afterDays != null ? formatCount(selectedOrder.downloadPeriod.afterDays, '일') : '-'],
+                      ['환불 기간', selectedOrder.downloadPeriod.refundPeriodDays != null ? formatCount(selectedOrder.downloadPeriod.refundPeriodDays, '일') : '-'],
+                    ]} />
+                  ) : (
+                    <DetailList rows={[
+                      ['지금 기한', '기한 없음(다운로드 기간 시행 전 구매)'],
+                      ['환불 기간', selectedOrder.downloadPeriod.refundPeriodDays != null ? formatCount(selectedOrder.downloadPeriod.refundPeriodDays, '일') : '-'],
+                    ]} />
+                  )}
+                  <p className="mt-2 text-xs text-[var(--studio-muted)]">
+                    세 숫자는 구매할 때 동의한 값이 이 주문에 고정된 것입니다(지금 설정을 바꿔도 이 주문은 바뀌지 않습니다). 기한은 그 날 24시(한국 시간)까지입니다.
+                  </p>
+                  {selectedOrder.status === 'completed' && selectedOrder.downloadPeriod.expiresAt ? (
+                    <div className="mt-3 flex justify-end">
+                      <Button type="button" size="sm" variant="brandOutline" onClick={() => setExtensionTarget(buildMarketDownloadExtensionTarget(selectedOrder))}>
+                        기한 다시 열기
+                      </Button>
+                    </div>
+                  ) : null}
+                </DetailSection>
+
                 <DetailSection title="구매 줄">
                   {selectedOrder.lines.length === 0 ? (
                     <p className={DETAIL_MUTED_CLASS}>구매 줄이 없습니다.</p>
@@ -388,6 +431,17 @@ export function MarketOrdersClient() {
         onClose={() => setExceptionOrderId(null)}
         onDone={() => {
           setExceptionOrderId(null)
+          setSelectedOrder(null)
+          setLoaded(null)
+          setReloadToken((token) => token + 1)
+        }}
+      />
+
+      <MarketDownloadExtensionDialog
+        target={extensionTarget}
+        onClose={() => setExtensionTarget(null)}
+        onDone={() => {
+          setExtensionTarget(null)
           setSelectedOrder(null)
           setLoaded(null)
           setReloadToken((token) => token + 1)

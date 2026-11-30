@@ -113,6 +113,10 @@ export const ADMIN_AUDIT_ACTIONS = {
   market_home_sections_save: '홈 진열 저장',
   market_home_sections_seed: '홈 진열 첫 값 넣기(SQL 스크립트)',
   main_ad_carousel_save: '홈 배너 저장',
+  // 28번 묶음(구매 자료 다운로드 기간): 숫자 저장은 서버 액션이(바꾸기 전·뒤 두 일수, 편집 번호·동의 지문 전·뒤),
+  // 기한 다시 열기는 DB 함수(admin_extend_market_download)가 같은 거래에서 남긴다(주문, 기한 전·뒤, 받은 주문인지, 사유 글자 수, 문의 id).
+  market_download_period_update: '자료 다운로드 기간 변경',
+  market_download_extend: '자료 다운로드 기한 다시 열기',
 } as const
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_ACTIONS

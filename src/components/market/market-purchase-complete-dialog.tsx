@@ -11,6 +11,10 @@ import {
   StudioDialogPanel,
   StudioDialogTitle,
 } from '@/components/design-system/studio-dialog'
+import { formatMarketDownloadLastDay } from '@/lib/market-download-period'
+import { MARKET_DOWNLOAD_PERIOD_LABELS, pickMarketPurchaseCompleteDeadlines } from '@/lib/market-download-period-view'
+import { fillMarketDownloadDate, type MarketPurchaseExtraTexts } from '@/lib/market-purchase-policy'
+import { formatMarketRefundLastDay } from '@/lib/market-refund-rules'
 
 export interface MarketPurchaseCompleteOrder {
   orderId: string
@@ -19,6 +23,9 @@ export interface MarketPurchaseCompleteOrder {
   categoryName: string | null
   chargedCredits: number
   workspaceSubject: string
+  // 28번(8-2 ⑤): 서버가 주문 행에서 읽어 붙인 날짜(받을 수 있는 마지막 기한·환불 신청 마감). 읽지 못했으면 키가 없고, 기한 없는 주문은 downloadExpiresAt 이 null.
+  downloadExpiresAt?: string | null
+  refundDeadline?: string | null
 }
 
 export interface MarketPurchaseCompleteResult {
@@ -32,6 +39,8 @@ export interface MarketPurchaseCompleteResult {
 interface MarketPurchaseCompleteDialogProps {
   result: MarketPurchaseCompleteResult | null
   libraryHref: string
+  // 28번: 다운로드 기간 안내 문구(DB — purchaseCompleteDialogNotice 와 받기 전 날짜 문장). 읽지 못했으면 null(날짜만 줄 이름과 함께 보인다).
+  periodTexts?: Pick<MarketPurchaseExtraTexts, 'purchaseCompleteDialogNotice' | 'libraryHoldDeadlineNotice'> | null
   onClose: () => void
 }
 
@@ -50,8 +59,10 @@ export function resolveMarketLibraryHref(subjects: string[]) {
 }
 
 // 장바구니·상품 상세 공통 구매 완료 표시부. 요청·상태는 각 소비처가 소유한다.
-export function MarketPurchaseCompleteDialog({ result, libraryHref, onClose }: MarketPurchaseCompleteDialogProps) {
+export function MarketPurchaseCompleteDialog({ result, libraryHref, periodTexts = null, onClose }: MarketPurchaseCompleteDialogProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null)
+  // 28번: 방금 산 주문에 다운로드 기한이 있을 때만 기간 안내를 보인다(기한 없는 주문뿐이면 지금 모습 그대로).
+  const deadlines = result ? pickMarketPurchaseCompleteDeadlines(result.orders) : null
 
   return (
     <Dialog open={result !== null} onOpenChange={(open) => !open && onClose()}>
@@ -102,6 +113,23 @@ export function MarketPurchaseCompleteDialog({ result, libraryHref, onClose }: M
                 </div>
               ) : null}
             </dl>
+
+            {/* 28번(8-2 ⑤): '자료 보관함에서 받기' 버튼 바로 위 강조 상자 — 안내 문장(DB)과 주문의 두 날짜. 문장이 비면 날짜만 보인다. */}
+            {deadlines ? (
+              <div className="space-y-1.5 rounded-[var(--studio-radius-control)] bg-[var(--studio-primary-soft)] px-3 py-3 text-sm leading-6">
+                {periodTexts?.purchaseCompleteDialogNotice ? (
+                  <p className="break-keep text-[var(--studio-text)]">{periodTexts.purchaseCompleteDialogNotice}</p>
+                ) : null}
+                <p className="break-keep font-semibold text-[var(--studio-ink)]">
+                  {periodTexts?.libraryHoldDeadlineNotice
+                    ? fillMarketDownloadDate(periodTexts.libraryHoldDeadlineNotice, formatMarketDownloadLastDay(deadlines.downloadExpiresAt))
+                    : `${MARKET_DOWNLOAD_PERIOD_LABELS.rowName} ${formatMarketRefundLastDay(deadlines.downloadExpiresAt)}`}
+                </p>
+                {deadlines.refundDeadline ? (
+                  <p className="font-semibold text-[var(--studio-ink)]">환불 신청 {formatMarketRefundLastDay(deadlines.refundDeadline)}</p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

@@ -229,6 +229,8 @@ const ROUTE_REQUIREMENTS = {
   // 환불
   'market/refunds/route.ts': all('refunds.market', 'GET'),
   'market/refunds/[id]/route.ts': all('refunds.market', 'GET', 'PATCH'),
+  // 28번: 관리자 [기한 다시 열기] — 예외 환불과 같은 권한(본인 주문·직원 한도는 DB 함수가 다시 판정)
+  'market/orders/[id]/download-extension/route.ts': all('refunds.market', 'POST'),
   'market/orders/[id]/exception-refund/route.ts': all('refunds.market', 'GET', 'POST'),
   'refunds/route.ts': all('refunds.payment', 'GET', 'PATCH'),
   // 9번: 수동 완료 화면의 원천별 원자료(get_manual_refund_recovery_preview)
@@ -538,6 +540,8 @@ const ACTION_REQUIREMENTS = {
   'src/app/(admin)/admin/footer/purchase-policy-actions.ts': {
     getMarketPurchasePolicyAdminData: 'site.manage',
     saveMarketPurchasePolicyAction: 'site.manage',
+    // 28번: 두 일수(보관 일수·받은 뒤 일수) 저장은 따로 주는 권한(함께 필요한 권한 site.manage)
+    saveMarketDownloadPeriodDaysAction: 'purchase.periods.manage',
   },
   'src/app/(admin)/admin/pricing/actions.ts': {
     getPricingPlans: 'pricing.manage',

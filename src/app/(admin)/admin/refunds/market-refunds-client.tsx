@@ -25,6 +25,8 @@ import { AdminStatusBadge } from '@/components/admin/kit/admin-status-badge'
 import { AdminTableState } from '@/components/admin/kit/admin-table-state'
 import { formatCredits } from '@/lib/admin-format'
 import { adminStatusTone } from '@/lib/admin-status-tone'
+import { MarketRemainingDownloadWarning } from '@/components/admin/market-remaining-download-warning'
+import type { MarketBundleOtherOrderCoverage } from '@/lib/market-refunds'
 
 export interface MarketRefundRequestRow {
   id: string
@@ -48,6 +50,8 @@ export interface MarketRefundRequestRow {
   item: { title: string | null } | null
   // 10번: 탈퇴 회원 행(서버가 사유·메모를 가려 보냄)
   memberWithdrawn?: boolean
+  // 28번(15절 1): 승인하면 남는 자료 가운데 다른 주문의 권한에 기대게 되고 그 주문의 다운로드 기한이 끝났거나 먼저 끝나는 것(읽지 못했으면 null)
+  remainingDownloadWarnings?: MarketBundleOtherOrderCoverage[] | null
 }
 
 interface MarketRefundsClientProps {
@@ -378,6 +382,8 @@ export function MarketRefundsClient({ requests, isOwner }: MarketRefundsClientPr
                 ? '승인하면 크레딧을 회원에게 되돌려 주고, 이 상품을 더 이상 내려받을 수 없게 합니다. 되돌릴 수 없습니다.'
                 : '거부하면 이 환불 요청이 닫히고 구매는 그대로 유지됩니다. 되돌릴 수 없습니다. 거부 사유는 회원에게 그대로 안내됩니다.'}
             </p>
+            {/* 28번(15절 1): 경고만 한다 — 승인은 그대로 할 수 있다. */}
+            {pending?.action === 'approve' ? <MarketRemainingDownloadWarning warnings={pending.request.remainingDownloadWarnings ?? []} /> : null}
             {pending?.action === 'reject' ? (
               <div>
                 <label htmlFor="market-refund-reject-code" className="mb-2 block text-sm font-medium text-[var(--studio-ink)]">거부 사유 종류 (필수)</label>

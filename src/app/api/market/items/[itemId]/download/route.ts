@@ -13,6 +13,7 @@ import {
 import {
   findMarketSubproductFileV2Entitlement,
   getMarketPurchaseKindsToCheck,
+  getMarketSubproductFileDownloadBlock,
   listMarketSubproductFileV2Entitlements,
   isMarketAssetCoveredByPurchaseKind,
   type MarketPaidAssetKind,
@@ -21,6 +22,7 @@ import { hasPendingMarketRefundRequestForTarget, listPendingMarketRefundScopes }
 import { isPendingRefundBlockingFile } from '@/lib/market-refund-rules'
 import { createAdminClient as createScopeClient } from '@/lib/supabase/bypass'
 import { checkMemberSuspensionForApi, memberSuspensionDownloadRedirect } from '@/lib/member-suspension-server'
+import { MARKET_DOWNLOAD_EXPIRED_QUERY_KEY, MARKET_DOWNLOAD_EXPIRED_QUERY_VALUE } from '@/lib/market-download-period'
 
 export const dynamic = 'force-dynamic'
 
@@ -74,6 +76,7 @@ async function handleMarketV2Download(
     const entitlements = await listMarketV2EntitlementsForItem(userId, itemId, file.workspace_subject)
     // 같은 상품에 권한이 여러 개일 수 있다(구성 구매 뒤 묶음 구매 등). 파일을 덮는 권한을 정해진 순서로 보면서
     // 환불 심사 중이 아닌 주문의 권한을 찾으면 그 권한으로 내려받는다. 다른 주문이 심사 중이어도 막지 않는다.
+    // 28번 5절: 권한에는 출처 주문의 다운로드 기한이 실려 있다(캐시 없이 주문 행에서 읽은 값). 기한이 지난 주문의 권한은 건너뛴다.
     const target = { itemId, subproductId: file.subproduct_id, fileId: file.id }
     const coveringEntitlements = listMarketSubproductFileV2Entitlements(target, entitlements)
     // 8번: 심사 중인 요청이 부분 환불이면 그 대상 자료(같은 분류의 교체본 포함)만 막는다. 전체·예외 요청은 그 주문 권한 전부.
@@ -99,15 +102,27 @@ async function handleMarketV2Download(
     const entitlement = findMarketSubproductFileV2Entitlement(target, coveringEntitlements, pendingRefundOrderIds)
 
     if (!entitlement) {
-      if (coveringEntitlements.length === 0) {
+      // 거절 우선순위(관리자 진단과 같은 함수): 권한 없음 → 환불 심사 중 → 다운로드 기간 종료 → 주문 정보 없음.
+      const block = getMarketSubproductFileDownloadBlock(target, coveringEntitlements, pendingRefundOrderIds)
+      if (block === 'no_entitlement') {
         return NextResponse.json({ success: false, error: { code: 'FORBIDDEN', message: '구매 후 다운로드할 수 있습니다.' } }, { status: 403 })
       }
 
-      if (pendingRefundOrderIds.length > 0) {
+      if (block === 'pending_refund') {
         return NextResponse.json({
           success: false,
           error: { code: 'PENDING_REFUND', message: '환불 요청이 접수되어 심사 중입니다. 심사 중에는 다운로드할 수 없습니다.' },
         }, { status: 403 })
+      }
+
+      // DOWNLOAD_PERIOD_EXPIRED: 받기 버튼은 <a href> 이동이라 날 JSON 대신 자료 보관함으로 303 이동한다(안내 띠 문구는 DB downloadExpiredNotice).
+      // 화면이 버튼을 미리 막으므로 '열어 둔 화면에서 기한이 지난 뒤 누른 경우'에만 온다. 거절된 시도는 다운로드 기록에 남기지 않는다
+      // (기록이 환불 판정의 '받음'과 주문의 받은 뒤 기간 시작을 정한다). 보관함이 그 파일의 과목으로 열리게 과목을 싣는다.
+      if (block === 'period_expired') {
+        const libraryUrl = new URL('/library', request.url)
+        libraryUrl.searchParams.set('subject', file.workspace_subject)
+        libraryUrl.searchParams.set(MARKET_DOWNLOAD_EXPIRED_QUERY_KEY, MARKET_DOWNLOAD_EXPIRED_QUERY_VALUE)
+        return NextResponse.redirect(libraryUrl, 303)
       }
 
       return NextResponse.json({ success: false, error: { code: 'INVALID_ENTITLEMENT', message: '다운로드 권한의 구매 정보를 확인할 수 없습니다.' } }, { status: 500 })

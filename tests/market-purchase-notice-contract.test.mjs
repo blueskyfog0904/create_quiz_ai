@@ -206,7 +206,8 @@ test('관리자: 구매 고지 저장은 site.manage·작업 기록·캐시 즉�
   assert.match(server, /\.eq\('value->>refundDays', String\(current\.refundDays\)\)/)
   assert.match(server, /revalidateTag\(MARKET_PURCHASE_POLICY_SETTING_KEY, \{ expire: 0 \}\)/)
   const form = read('src/app/(admin)/admin/footer/purchase-policy-form.tsx')
-  assert.match(form, /useUnsavedChangesGuard\(hasChanges\)/)
+  // 28번: 저장하지 않은 두 일수(숫자 칸)도 이탈 경고 대상이다
+  assert.match(form, /useUnsavedChangesGuard\(hasChanges \|\| daysChanged\)/)
   assert.match(read('src/app/(admin)/admin/footer/page.tsx'), /<PurchasePolicyForm initial=\{purchasePolicy\} \/>/)
   assert.match(read('src/lib/admin-audit-log.ts'), /market_purchase_policy_update: /)
 })

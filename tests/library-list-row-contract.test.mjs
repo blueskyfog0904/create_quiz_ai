@@ -85,10 +85,20 @@ test('환불 심사 중에도 다른 주문의 권한으로 받을 수 있는 �
   // 보관함: 심사 중인 주문 목록은 pending 환불 요청에서, 파일마다 같은 규칙으로 판정한다
   // 8번: 심사 중 요청의 범위(부분 환불이면 대상 자료·같은 분류만)를 route 와 같은 함수로 판정한다.
   assert.match(server, /const pendingV2Scopes = buildPendingMarketRefundScopes\(\s*\(v2RefundRequestsResult\.data \?\? \[\]\)\.filter\(\(request\) => request\.status === 'pending'\)/)
-  assert.match(server, /Boolean\(entitlement\.source_order_id\) &&\s*!isPendingRefundBlockingFile\(pendingV2Scopes\.get\(entitlement\.source_order_id as string\)/)
-  assert.match(server, /pendingRefundBlocked: !downloadable,/)
-  // 화면: 상품 단위가 아니라 파일 단위로 막는다
-  assert.match(view, /visibleV2Files\.map\(\(file\) =>\s*file\.pendingRefundBlocked \? \(/)
+  // 28번 5절: 보관함은 따로 적은 식 대신 다운로드 route 와 같은 함수(market-purchase.ts)로 판정한다. 심사 중 주문 목록은 파일마다 만든다.
+  const library = server.slice(server.indexOf('export async function listMarketLibraryRowsForUser('))
+  assert.match(library, /const downloadView = describeMarketSubproductFileDownload\(\s*\{ itemId: file\.item_id, subproductId: file\.subproduct_id, fileId: file\.id \},\s*itemEntitlements,\s*Array\.from\(pendingV2Scopes\.keys\(\)\)\.filter\(\(orderId\) => isPendingRefundBlockingFile\(pendingV2Scopes\.get\(orderId\), \{/)
+  assert.match(library, /\.\.\.downloadView,/)
+  assert.doesNotMatch(server, /pendingRefundBlocked: !downloadable|Boolean\(entitlement\.source_order_id\) &&/)
+  // 판정 함수: 고른 권한이 없을 때, 기간 종료가 아니면 '환불 심사 중'이다(기간이 끝난 자료가 환불 심사 중으로 보이지 않게 따로 계산한다).
+  assert.match(purchase, /const downloadExpired = getMarketSubproductFileDownloadBlock\(target, covering, pendingRefundOrderIds, now\) === 'period_expired'/)
+  assert.match(purchase, /pendingRefundBlocked: !downloadExpired,/)
+  // 화면: 상품 단위가 아니라 파일 단위로 막는다. 28번: 환불 심사 중이거나 다운로드 기간이 끝난 파일을 같은 함수로 막는다.
+  assert.match(view, /visibleV2Files\.map\(\(file\) =>\s*isMarketDownloadFileBlocked\(file\) \? \(/)
+  const periodView = read('../src/lib/market-download-period-view.ts')
+  assert.match(periodView, /export function isMarketDownloadFileBlocked\(file: MarketDownloadPeriodFile\): boolean \{\s*return Boolean\(file\.pendingRefundBlocked \|\| file\.downloadExpired\)\s*\}/)
+  // '환불 심사 중' 이름표는 심사로 막힌 파일만 본다(기간이 끝난 자료가 환불 심사 중으로 보이지 않게)
+  assert.match(view, /const hasBlockedDownload = visibleV2Files\.some\(\(file\) => file\.pendingRefundBlocked\) \|\| legacyDownloads\.length > 0/)
   assert.doesNotMatch(view, /visibleV2Files\.map\(\(file\) =>\s*hasPendingRefund \? \(/)
   assert.match(view, /\{hasBlockedDownload \? '환불 심사 중 \(다운로드 제한\)' : '환불 심사 중'\}/)
 })
@@ -100,8 +110,9 @@ test('같은 문제 PDF가 두 구성에 있을 때는 받을 수 있는 쪽을 
   const source = view.slice(start, end)
     .replace("files: MarketLibraryRow['v2DownloadFiles']", 'files')
     .replace("file: MarketLibraryRow['v2DownloadFiles'][number], slug: string", 'file, slug')
+    .replace("(file: MarketLibraryRow['v2DownloadFiles'][number]) =>", '(file) =>')
   const dedupe = new Function(`${source}; return dedupeQuestionPdfFiles`)()
-  const file = (id, categorySlug, fileTypeCode, pendingRefundBlocked = false) => ({ id, categorySlug, fileTypeCode, pendingRefundBlocked })
+  const file = (id, categorySlug, fileTypeCode, pendingRefundBlocked = false, downloadExpired = false) => ({ id, categorySlug, fileTypeCode, pendingRefundBlocked, downloadExpired })
   const ids = (files) => dedupe(files).map((entry) => entry.id)
 
   // 평소: 문제(PDF)의 PDF가 있으면 문제(HWP)에 든 PDF를 숨긴다
@@ -114,6 +125,12 @@ test('같은 문제 PDF가 두 구성에 있을 때는 받을 수 있는 쪽을 
   assert.deepEqual(ids([file('p', 'question_pdf', 'pdf', true), file('hp', 'question_hwp', 'pdf', true)]), ['p'])
   // 문제(PDF)가 없거나 분류를 모르면 숨기지 않는다
   assert.deepEqual(ids([file('hp', 'question_hwp', 'pdf'), file('x', null, 'pdf')]), ['hp', 'x'])
+  // 28번: 문제(PDF) 주문의 다운로드 기간만 끝남 — 받을 수 있는 문제(HWP) 쪽 PDF를 남긴다(환불 심사와 같은 규칙)
+  assert.deepEqual(ids([file('p', 'question_pdf', 'pdf', false, true), file('hp', 'question_hwp', 'pdf'), file('hh', 'question_hwp', 'hwp')]), ['hp', 'hh'])
+  // 문제(HWP) 쪽만 기간이 끝남: 평소대로
+  assert.deepEqual(ids([file('p', 'question_pdf', 'pdf'), file('hp', 'question_hwp', 'pdf', false, true)]), ['p'])
+  // 한쪽은 기간 종료, 다른 쪽은 환불 심사 중: 둘 다 받을 수 없으므로 평소대로(막힌 채로 하나만)
+  assert.deepEqual(ids([file('p', 'question_pdf', 'pdf', false, true), file('hp', 'question_hwp', 'pdf', true)]), ['p'])
 })
 
 test('상품 상세도 환불 심사로 받을 수 없는 파일은 누를 수 없게 보여 준다(자료 보관함과 같은 규칙)', () => {
@@ -124,18 +141,21 @@ test('상품 상세도 환불 심사로 받을 수 없는 파일은 누를 수 �
   // 심사 중인 주문은 이 회원 권한들의 주문에 걸린 pending v2 환불 요청에서 읽는다
   assert.match(body, /\.from\('market_refund_requests'\)\s*\.select\('order_id, refund_kind, refund_subproduct_ids'\)\s*\.eq\('target_kind', 'v2_order'\)\s*\.eq\('status', 'pending'\)\s*\.in\('order_id', sourceOrderIds\)/)
   assert.match(body, /if \(pendingRefundResult\.error\) \{\s*throw new Error/)
-  // 다운로드 route와 같은 판정
-  assert.match(body, /coversFile\(entitlement, file\) &&\s*Boolean\(entitlement\.source_order_id\) &&\s*!isPendingRefundBlockingFile\(pendingScopes\.get\(entitlement\.source_order_id as string\)/)
-  assert.match(body, /pendingRefundBlocked: !downloadable,/)
+  // 다운로드 route와 같은 판정 — 28번 5절: 따로 적은 식 대신 같은 함수(market-purchase.ts)를 부른다. 심사 중 주문 목록은 파일마다 만든다.
+  assert.match(body, /const downloadView = describeMarketSubproductFileDownload\(\s*\{ itemId: file\.item_id, subproductId: file\.subproduct_id, fileId: file\.id \},\s*entitlements,\s*sourceOrderIds\.filter\(\(orderId\) => isPendingRefundBlockingFile\(pendingScopes\.get\(orderId\), \{/)
+  assert.match(body, /\.\.\.downloadView,/)
+  assert.doesNotMatch(body, /const downloadable = /)
   // 화면: 막힌 파일은 링크가 아니고, 표시가 붙고, 중복 PDF는 받을 수 있는 쪽을 남긴다
-  assert.match(actions, /if \(file\.pendingRefundBlocked\) \{\s*return \(\s*<span key=\{file\.id\}/)
+  // 28번: 받을 수 없는 파일(환불 심사 중·다운로드 기간 종료)은 자료 보관함과 같은 함수로 가른다. '환불 심사 중' 이름표는 심사로 막힌 파일만 본다.
+  assert.match(actions, /if \(isMarketDownloadFileBlocked\(file\)\) \{\s*return \(\s*<span key=\{file\.id\}/)
   assert.match(actions, /files\.some\(\(file\) => file\.pendingRefundBlocked\) && \(/)
   assert.match(actions, /환불 심사 중 \(다운로드 제한\)/)
-  assert.match(actions, /questionPdfPdfs\.every\(\(file\) => file\.pendingRefundBlocked\) &&\s*files\.some\(\(file\) => isPdfOf\(file, 'question_hwp'\) && !file\.pendingRefundBlocked\)/)
+  assert.match(actions, /files\.some\(\(file\) => file\.downloadExpired\) && <MarketDownloadExpiredBadge \/>/)
+  assert.match(actions, /questionPdfPdfs\.every\(\(file\) => isMarketDownloadFileBlocked\(file\)\) &&\s*files\.some\(\(file\) => isPdfOf\(file, 'question_hwp'\) && !isMarketDownloadFileBlocked\(file\)\)/)
 })
 
 test('상품 상세: 문제(HWP) 쪽이 환불 심사로 막혀 있으면 받을 수 있는 문제(PDF) 줄을 숨기지 않는다', () => {
   const actions = read('../src/components/market/market-item-actions.tsx')
-  assert.match(actions, /const keepVisible = hwpSidePdfs\.length > 0\s*&& hwpSidePdfs\.every\(\(file\) => file\.pendingRefundBlocked\)\s*&& \(filesBySubproduct\.get\(subproduct\.id\) \?\? \[\]\)\.some\(\(file\) => !file\.pendingRefundBlocked\)/)
+  assert.match(actions, /const keepVisible = hwpSidePdfs\.length > 0\s*&& hwpSidePdfs\.every\(\(file\) => isMarketDownloadFileBlocked\(file\)\)\s*&& \(filesBySubproduct\.get\(subproduct\.id\) \?\? \[\]\)\.some\(\(file\) => !isMarketDownloadFileBlocked\(file\)\)/)
   assert.match(actions, /if \(!keepVisible\) \{\s*return null\s*\}/)
 })

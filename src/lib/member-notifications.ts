@@ -20,11 +20,21 @@ export const MEMBER_NOTIFICATION_KIND_KEYS = [
   'marketRefundException',
   'marketRefundRejected',
   'chargeRefundRejected',
+  'marketDownloadHoldExpiring',
+  'marketDownloadAfterExpiring',
 ] as const
 
 export type MemberNotificationKind = (typeof MEMBER_NOTIFICATION_KIND_KEYS)[number]
 
-export const MEMBER_NOTIFICATION_PLACEHOLDERS = ['{금액}', '{문의제목}', '{분류}', '{수량}', '{내용}', '{사유}'] as const
+// 값에 없어도 되는 종류(28번 다운로드 기한 알림 — DB member_notification_texts_problem 의 v_optional 과 같은 목록).
+// 값에 없으면 보내지 않고 관리자 화면에도 나오지 않는다(시행 스크립트가 넣고 끄기 스크립트가 지운다). 있으면 다른 종류와 같은 검사를 받는다.
+// 28번 전 코드는 종류 키가 하나라도 더 있으면 문구 전체를 읽지 못하므로, 이 종류들은 28번 코드가 배포된 뒤에만 값에 넣는다.
+export const MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS = ['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'] as const
+export type MemberNotificationOptionalKind = (typeof MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS)[number]
+const isOptionalKind = (kind: string): kind is MemberNotificationOptionalKind =>
+  (MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS as readonly string[]).includes(kind)
+
+export const MEMBER_NOTIFICATION_PLACEHOLDERS = ['{금액}', '{문의제목}', '{분류}', '{수량}', '{내용}', '{사유}', '{기한}', '{건수}'] as const
 export type MemberNotificationPlaceholder = (typeof MEMBER_NOTIFICATION_PLACEHOLDERS)[number]
 
 export interface MemberNotificationKindSpec {
@@ -93,6 +103,15 @@ export const MEMBER_NOTIFICATION_KINDS: Record<MemberNotificationKind, MemberNot
     label: '충전 환불 거절', when: '충전 환불 요청을 거절했을 때', screen: '결제 내역',
     type: 'info', link: '/mypage/payments', placeholders: ['{사유}'], required: ['{사유}'], canDisable: false,
   },
+  // 28번 11절: {기한} 은 받을 수 있는 마지막 날('N월 N일(한국 시간)'), {건수} 는 그 날짜에 기한이 끝나는 구매 건수(한 알림에 묶는다)
+  marketDownloadHoldExpiring: {
+    label: '다운로드 기한 임박(받기 전)', when: '구매한 자료를 한 번도 받지 않은 채 처음 받을 수 있는 기한이 가까워졌을 때(예약 실행이 기한마다 한 번)', screen: '자료 보관함',
+    type: 'info', link: '/library', placeholders: ['{기한}', '{건수}'], required: [], canDisable: true,
+  },
+  marketDownloadAfterExpiring: {
+    label: '다운로드 기한 임박(받은 뒤)', when: '받지 않은 자료가 남아 있는 구매의 다시 받는 기한이 가까워졌을 때(예약 실행이 기한마다 한 번, 다 받은 구매에는 보내지 않음)', screen: '자료 보관함',
+    type: 'info', link: '/library', placeholders: ['{기한}', '{건수}'], required: [], canDisable: true,
+  },
 }
 
 // 크레딧 지급 분류(지급 route 의 category 값) — 이름은 DB categoryLabels
@@ -133,7 +152,8 @@ export interface MemberBroadcastSettings {
 
 export interface MemberNotificationTexts {
   revision: number
-  kinds: Record<MemberNotificationKind, MemberNotificationKindTexts>
+  kinds: Record<Exclude<MemberNotificationKind, MemberNotificationOptionalKind>, MemberNotificationKindTexts>
+    & Partial<Record<MemberNotificationOptionalKind, MemberNotificationKindTexts>>
   marketRefundMessage: Record<MarketRefundMessageKey, string>
   broadcast: MemberBroadcastSettings
 }
@@ -154,9 +174,12 @@ export function memberNotificationTextsProblem(value: unknown): string | null {
   if (!sameKeys(value, ['broadcast', 'kinds', 'marketRefundMessage', 'revision'])) return 'keys'
   if (!isIntIn(value.revision, 1, 999_999_999)) return 'revision'
   const kinds = value.kinds
-  if (!isRecord(kinds) || !sameKeys(kinds, MEMBER_NOTIFICATION_KIND_KEYS)) return 'kinds'
+  // 종류 키: 모르는 키가 없고, 값에 없어도 되는 종류 말고는 모두 있어야 한다
+  if (!isRecord(kinds) || Object.keys(kinds).some((key) => !(MEMBER_NOTIFICATION_KIND_KEYS as readonly string[]).includes(key))
+    || MEMBER_NOTIFICATION_KIND_KEYS.some((kind) => !isOptionalKind(kind) && !(kind in kinds))) return 'kinds'
   for (const kind of MEMBER_NOTIFICATION_KIND_KEYS) {
     const spec = MEMBER_NOTIFICATION_KINDS[kind]
+    if (isOptionalKind(kind) && !(kind in kinds)) continue
     const item = kinds[kind]
     const expected = spec.titleOnly ? ['enabled', 'title'] : kind === 'creditGranted' ? ['categoryLabels', 'enabled', 'message', 'title'] : ['enabled', 'message', 'title']
     if (!isRecord(item) || !sameKeys(item, expected)) return `kinds.${kind}`
@@ -201,6 +224,11 @@ function tokensOf(text: string) {
   return [...text.matchAll(TOKEN_PATTERN)].map((match) => match[0])
 }
 
+// 값에 들어 있는 종류(값에 없어도 되는 종류는 값에 있을 때만) — 관리자 화면·저장 검사가 이 목록으로 돈다.
+export function memberNotificationKindsIn(texts: Pick<MemberNotificationTexts, 'kinds'>): MemberNotificationKind[] {
+  return MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => texts.kinds[kind] !== undefined)
+}
+
 // 저장 전 검사(서버 액션·화면): 구조 + 허용 자리표시. 허용 밖 자리표시는 DB 함수가 보지 않으므로 여기서 막는다.
 export function validateMemberNotificationTextsInput(value: unknown): string | null {
   const problem = memberNotificationTextsProblem(value)
@@ -209,6 +237,7 @@ export function validateMemberNotificationTextsInput(value: unknown): string | n
   for (const kind of MEMBER_NOTIFICATION_KIND_KEYS) {
     const spec = MEMBER_NOTIFICATION_KINDS[kind]
     const item = texts.kinds[kind]
+    if (!item) continue
     const allowed: readonly string[] = spec.placeholders
     if (tokensOf(item.title).some((token) => !allowed.includes(token))) return `kinds.${kind}.title`
     if (item.message !== undefined && tokensOf(item.message).some((token) => !allowed.includes(token))) return `kinds.${kind}.message`
@@ -232,6 +261,8 @@ export function normalizeMemberNotificationTexts(texts: MemberNotificationTexts)
   const kinds = {} as MemberNotificationTexts['kinds']
   for (const kind of MEMBER_NOTIFICATION_KIND_KEYS) {
     const item = texts.kinds[kind]
+    // 값에 없는 종류는 저장할 때도 더하지 않는다
+    if (!item) continue
     kinds[kind] = {
       enabled: item.enabled,
       title: clean(item.title),
@@ -255,8 +286,11 @@ export function normalizeMemberNotificationTexts(texts: MemberNotificationTexts)
 }
 
 export function isMemberNotificationEnabled(kind: MemberNotificationKind, texts: MemberNotificationTexts) {
+  // 값에 없는 종류(값에 없어도 되는 종류)는 꺼진 것과 같다 — 문구가 없으면 보내지 않는다
+  const item = texts.kinds[kind]
+  if (!item) return false
   // 끌 수 없는 종류는 enabled: false 를 무시한다(쓰기 막기·저장 함수에 이은 세 번째 겹)
-  return !MEMBER_NOTIFICATION_KINDS[kind].canDisable || texts.kinds[kind].enabled
+  return !MEMBER_NOTIFICATION_KINDS[kind].canDisable || item.enabled
 }
 
 export type MemberNotificationValues = Partial<Record<MemberNotificationPlaceholder, string | number>>

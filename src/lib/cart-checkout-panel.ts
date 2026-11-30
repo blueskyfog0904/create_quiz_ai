@@ -330,7 +330,17 @@ export interface CheckoutResponseInput {
 }
 
 export interface CheckoutReceiptData {
-  orders: { orderId: string; itemTitle: string; optionTitle: string | null; categoryName: string | null; chargedCredits: number; workspaceSubject: string }[]
+  orders: {
+    orderId: string
+    itemTitle: string
+    optionTitle: string | null
+    categoryName: string | null
+    chargedCredits: number
+    workspaceSubject: string
+    // 28번 8-2 ⑤: 구매 완료 창에 보일 주문별 날짜(서버가 주문 행에서 읽어 붙인다). 읽지 못했으면 키가 없고, 기한 없는 주문은 downloadExpiresAt 이 null.
+    downloadExpiresAt?: string | null
+    refundDeadline?: string | null
+  }[]
   totalCredits: number
   balanceAfter?: number
 }

@@ -25,9 +25,11 @@ export function getCartItemTitle(item: MarketCartItem) {
   return item.itemTitle ?? '판매가 종료된 자료'
 }
 
-function getUnavailableReason(item: MarketCartItem) {
+// 28번(계획 6-2·8-2 ⑨): '이미 구매한 자료' 안내는 DB 문구(market_purchase_policy.cartAlreadyOwnedNotice)다.
+// 다운로드 기간이 끝난 자료도 '이미 보유'로 남으므로 '받을 수 있어요'를 코드에 두지 않는다. 문구가 없으면 안내 문장만 비운다(구매 불가 표시는 그대로).
+function getUnavailableReason(item: MarketCartItem, alreadyOwnedNotice: string | null) {
   if (item.reason === 'ALREADY_OWNED') {
-    return '이미 보유한 자료입니다. 자료 보관함에서 받을 수 있어요.'
+    return alreadyOwnedNotice
   }
   if (item.reason) {
     return '현재 판매하지 않는 자료라 구매할 수 없습니다.'
@@ -45,6 +47,8 @@ export interface CartLineListViewProps {
   conflictLineIds: ReadonlySet<string>
   // PRICE_CHANGED 뒤 '이전 N → 지금 M'
   previousCredits: Readonly<Record<string, number>>
+  // '이미 구매한 자료' 줄의 안내 문장(DB). 읽지 못했으면 null — 그 문장만 비운다.
+  alreadyOwnedNotice: string | null
   onToggle: (ids: string[], isSelected: boolean) => void
   onToggleAll: () => void
   onRemove: (ids: string[]) => void
@@ -59,6 +63,7 @@ export function CartLineListView({
   locked,
   conflictLineIds,
   previousCredits,
+  alreadyOwnedNotice,
   onToggle,
   onToggleAll,
   onRemove,
@@ -66,7 +71,7 @@ export function CartLineListView({
 }: CartLineListViewProps) {
   const renderItem = (item: MarketCartItem) => {
     const title = getCartItemTitle(item)
-    const unavailableReason = getUnavailableReason(item)
+    const unavailableReason = getUnavailableReason(item, alreadyOwnedNotice)
     const isUpgradePrice = item.chargedCredits !== null && item.originalCredits !== null && item.chargedCredits < item.originalCredits
     const conflicted = conflictLineIds.has(item.id)
     const previous = previousCredits[item.id]

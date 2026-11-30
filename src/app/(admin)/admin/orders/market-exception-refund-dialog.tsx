@@ -13,6 +13,7 @@ import { AdminTableState } from '@/components/admin/kit/admin-table-state'
 import { ADMIN_TONE_CLASSES } from '@/components/admin/kit/admin-tone-classes'
 import { formatCount, formatCredits } from '@/lib/admin-format'
 import type { MarketOrderRefundContext } from '@/lib/market-refunds'
+import { MarketRemainingDownloadWarning } from '@/components/admin/market-remaining-download-warning'
 
 interface MarketExceptionRefundDialogProps {
   orderId: string | null
@@ -89,6 +90,17 @@ export function MarketExceptionRefundDialog({ orderId, onClose, onDone }: Market
     : revisionId === 'current'
       ? { subject: selectedTicket.subject, message: selectedTicket.message, writtenAt: selectedTicket.memberUpdatedAt ?? selectedTicket.createdAt }
       : selectedRevision ? { subject: selectedRevision.subject ?? '-', message: selectedRevision.message ?? '', writtenAt: selectedRevision.writtenAt } : null
+  // 28번(계획 15절 1): 패키지의 일부만 환불하면, 환불하지 않고 남기는 구성 가운데 그 회원의 다른 주문 권한에 기대게 되는 것을 경고한다
+  // (그 주문의 다운로드 기한이 끝났거나 이 주문보다 먼저 끝나는 경우만). 경고만 하고 처리를 막지 않는다. 읽지 못했으면(null) 경고 없이 진행한다.
+  // 이번에 빠지는 구성: 하자 환불은 고른 자료, 받지 않은 자료 환불은 받지 않은 자료 전부('받음'은 화면 표시 기준 — 최종 대상은 DB 가 판정한다).
+  const leavingIds = new Set([
+    ...(context?.composition ?? []).filter((component) => component.refunded || (claimType === 'withdrawal' && !component.downloaded)).map((component) => component.subproductId),
+    ...(claimType === 'defect' ? subproductIds : []),
+  ])
+  // 금액 확인(미리보기)이 끝난 뒤에 보인다 — 환불할 수 없는 조합에서 헛경고가 뜨지 않게.
+  const remainingWarnings = preview && isBundle && (claimType === 'withdrawal' || subproductIds.length > 0)
+    ? (context?.otherOrderCoverage ?? []).filter((coverage) => !leavingIds.has(coverage.subproductId) && (coverage.expired || coverage.endsEarlier))
+    : []
   // 1:1 문의 접수는 판을 직접 고르고 본문의 환불 의사를 확인해야 처리할 수 있다.
   const ticketReady = !isTicketWithdrawal || (Boolean(ticketId) && Boolean(selectedBody) && intentConfirmed)
 
@@ -288,6 +300,7 @@ export function MarketExceptionRefundDialog({ orderId, onClose, onDone }: Market
             {preview ? (
               <p className="rounded-[var(--studio-radius-control)] bg-[var(--studio-background)] px-3 py-2">환불 금액 <strong className="tabular-nums">{formatCredits(preview.amount)}</strong></p>
             ) : null}
+            <MarketRemainingDownloadWarning warnings={remainingWarnings} />
           </div>
         ) : null}
 

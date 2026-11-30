@@ -12,6 +12,7 @@ import { LibraryView } from './_components/library-view'
 import { getMarketPurchasePolicyView } from '@/lib/market-purchase-policy-server'
 import { getMarketItemDisplay } from '@/lib/market-item-options-server'
 import { fillLibraryEmptyFilterHint } from '@/lib/market-item-options'
+import { MARKET_DOWNLOAD_EXPIRED_QUERY_KEY, MARKET_DOWNLOAD_EXPIRED_QUERY_VALUE } from '@/lib/market-download-period'
 
 export const metadata: Metadata = {
   title: '자료 보관함',
@@ -28,7 +29,7 @@ function resolveExplicitSubject(value?: string): WorkspaceSubject | null {
 export default async function LibraryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ subject?: string }>
+  searchParams: Promise<{ subject?: string; [MARKET_DOWNLOAD_EXPIRED_QUERY_KEY]?: string }>
 }) {
   await connection()
   const params = await searchParams
@@ -53,9 +54,14 @@ export default async function LibraryPage({
   const [rows, purchasePolicy] = await Promise.all([
     listMarketLibraryRowsForUser(userId, subject),
     // 받지 않은 자료 환불 확인창 문구(DB). 못 읽으면 부분 환불 신청 버튼을 막는다.
+    // 28번: 다운로드 기간 안내 문구도 여기서 온다. 못 읽어도 주문별 날짜·받기는 그대로이고 안내 문장만 숨긴다.
     getMarketPurchasePolicyView(),
   ])
   const display = await displayPromise
+  // 28번(5절·8-2 ⑦): 기한이 끝난 뒤 받기를 누르면 다운로드 route 가 이 화면으로 보내며 표시를 붙인다. 문구(DB)가 없으면 띠 없이 연다.
+  const downloadExpiredNotice = params[MARKET_DOWNLOAD_EXPIRED_QUERY_KEY] === MARKET_DOWNLOAD_EXPIRED_QUERY_VALUE
+    ? purchasePolicy?.downloadPeriodTexts.downloadExpiredNotice ?? null
+    : null
 
   return (
     <Suspense fallback={null}>
@@ -64,6 +70,9 @@ export default async function LibraryPage({
         rows={rows}
         subject={subject}
         partialRefundNotice={purchasePolicy?.partialRefundConfirmNotice ?? null}
+        downloadPeriodOn={Boolean(purchasePolicy?.downloadPeriod)}
+        downloadPeriodTexts={purchasePolicy?.downloadPeriodTexts ?? null}
+        downloadExpiredNotice={downloadExpiredNotice}
         facetLabels={display?.facetLabels ?? null}
         emptyFilterHint={display ? fillLibraryEmptyFilterHint(display) : null}
       />

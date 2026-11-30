@@ -12,7 +12,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import type { WorkspaceSubject } from '@/lib/workspace-subject'
 import { MARKET_THUMBNAIL_EMBED, toMarketThumbnailUrl, type MarketThumbnailSource } from '@/lib/market-images'
-import type { MarketPurchaseNotice } from '@/lib/market-purchase-policy'
+import type { MarketPurchaseExtraTexts, MarketPurchaseNotice } from '@/lib/market-purchase-policy'
+import { marketRefundDeadline } from '@/lib/market-refund-rules'
 import { buildMarketPurchaseInfo, type MarketPurchaseLink } from '@/lib/market-purchase-info'
 import { readMarketPurchaseConsentUncached, type MarketPurchaseConsentRead } from '@/lib/market-purchase-policy-server'
 import { getSiteFooterContent } from '@/lib/footer-content-server'
@@ -58,6 +59,9 @@ export interface MarketCartView {
   cartTexts: MarketCartTexts | null
   // 잔액 부족 충전 안내 틀({부족크레딧} 채우기 전)과 두 버튼 이름(지문과 무관). 없거나 깨지면 null — 부족이면 결제만 막는다.
   cartInsufficientTexts: MarketCartInsufficientTexts | null
+  // 28번: 새 문구(지문과 무관, 채우기 전 원문). cartAlreadyOwnedNotice 는 '이미 구매한 자료' 줄 안내이고,
+  // purchaseCompleteDialogNotice·libraryHoldDeadlineNotice 는 구매 완료 창이 쓴다. 정책을 읽지 못하면 null, 없거나 깨진 키는 그 키만 null.
+  purchaseExtraTexts: MarketPurchaseExtraTexts | null
   // 개발 스위치(10-1)가 켜졌을 때만 값이 있다.
   consentPreview: { keysMissing: boolean } | null
   termsLink: MarketPurchaseLink | null
@@ -308,6 +312,7 @@ export async function getMarketCartView(userId: string): Promise<MarketCartView>
     purchaseConsent: consentRead?.consentFormat === 2 ? consentRead.consent : null,
     cartTexts: consentRead?.cartTexts ?? null,
     cartInsufficientTexts: consentRead?.insufficientTexts ?? null,
+    purchaseExtraTexts: consentRead?.extraTexts ?? null,
     consentPreview: consentRead?.preview ?? null,
     termsLink: purchaseInfo.termsLink,
     refundPolicyLink: purchaseInfo.refundPolicyLink,
@@ -335,6 +340,37 @@ export async function removeMarketCartItems(userId: string, ids: string[]) {
     p_user_id: userId,
     p_ids: ids,
   })
+}
+
+// 28번 8-2 ⑤: 구매 완료 창에 보일 주문별 날짜(받을 수 있는 마지막 기한·환불 신청 마감)를 주문 행에서 읽어 영수증의 주문 줄에 붙인다.
+// 정상 결제 응답(결제 route)과 영수증 조회가 같이 쓴다. 결제 함수와 묶음의 사본(result_payload)은 고치지 않는다.
+// 읽지 못해도 던지지 않는다 — 이미 차감된 결제가 화면에서 실패로 보이면 안 된다(날짜 없이 그대로 돌려준다).
+export async function attachMarketCheckoutOrderPeriods<T extends { orders: MarketCheckoutReceipt['orders'] }>(userId: string, receipt: T): Promise<T> {
+  try {
+    const { data, error } = await cartDb()
+      .from('market_purchase_orders')
+      .select('id, created_at, refund_period_days, download_expires_at')
+      .eq('user_id', userId)
+      .in('id', receipt.orders.map((order) => order.orderId))
+    if (error) throw new Error(error.message)
+    const rows = new Map(((data ?? []) as Array<{ id: string; created_at: string; refund_period_days: number | null; download_expires_at: string | null }>)
+      .map((row) => [row.id, row]))
+    return {
+      ...receipt,
+      orders: receipt.orders.map((order) => {
+        const row = rows.get(order.orderId)
+        if (!row) return order
+        return {
+          ...order,
+          downloadExpiresAt: row.download_expires_at ?? null,
+          refundDeadline: typeof row.refund_period_days === 'number' ? marketRefundDeadline(row.created_at, row.refund_period_days).toISOString() : null,
+        }
+      }),
+    }
+  } catch (error) {
+    console.error('[market-cart] 주문의 다운로드 기한을 읽지 못했습니다.', { message: error instanceof Error ? error.message : String(error) })
+    return receipt
+  }
 }
 
 // 3.2: 영수증은 result_payload 스냅샷으로 보여주고, 상품 hard delete로 사라진 child 주문은 deleted로 표시한다.
@@ -369,9 +405,9 @@ export async function getMarketCheckoutReceipt(userId: string, idempotencyKey: s
 
   const existingIds = new Set(((orders ?? []) as { id: string }[]).map((order) => order.id))
 
-  return {
+  return attachMarketCheckoutOrderPeriods(userId, {
     ...receipt,
     alreadyCompleted: true,
     orders: receipt.orders.map((order) => ({ ...order, deleted: !existingIds.has(order.orderId) })),
-  }
+  })
 }

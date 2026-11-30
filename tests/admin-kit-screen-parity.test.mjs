@@ -216,13 +216,17 @@ const EXCEPTION_DIALOG = `${ORDERS}/market-exception-refund-dialog.tsx`
 test('/admin/orders: 부르는 API·가드·주소 키는 옮기기 전과 같고, 브라우저 확인 창은 공통 확인 창으로 바뀌었다', () => {
   const items = parityItems(ORDERS)
   assert.deepEqual(items.fetch, [
+    // 28번 6-3: [기한 다시 열기] 창이 늘었다 — 연결할 1:1 문의 목록을 읽는 조회(예외 환불 창과 같은 조회라 같은 줄이 둘)와 저장 요청
+    'fetch(`/api/admin/market/orders/${orderId}/exception-refund`)',
     'fetch(`/api/admin/market/orders/${orderId}/exception-refund`)',
     "fetch(`/api/admin/market/orders/${orderId}/exception-refund`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), })",
+    "fetch(`/api/admin/market/orders/${target.order.id}/download-extension`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedExpiresAt: period.expiresAt, newLastDay, reason: reason.trim(), supportTicketId: ticketId || null, }), })",
     'fetch(`/api/admin/orders/market?${requestKey}`)',
     'fetch(`/api/admin/orders/payments?${requestKey}`)',
     "fetch(`/api/admin/users/${context.order.userId}/withdrawal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add_event', kind: 'market_cash_refund', refId: orderId, details: { settlementKey, amount_won: amountValue, method, note: note.trim(), item_title: context.order.itemTitle }, }), })",
   ])
-  assert.deepEqual(items.serverImports, ['@/lib/admin-orders-server', '@/lib/admin-orders-server', '@/lib/admin-permissions-server', '@/lib/admin-sidebar-server'])
+  // 28번: [기한 다시 열기] 창이 주문 자료형(type import)을 쓴다 — admin-orders-server 가 2 → 3
+  assert.deepEqual(items.serverImports, ['@/lib/admin-orders-server', '@/lib/admin-orders-server', '@/lib/admin-orders-server', '@/lib/admin-permissions-server', '@/lib/admin-sidebar-server'])
   assert.deepEqual(items.db, [])
   assert.deepEqual(items.guards, ["requireAdminPagePermission('orders.view')"])
   assert.deepEqual(items.searchParamKeys, ['subject', 'tab'])
@@ -691,12 +695,13 @@ test('/admin/footer: 부르는 API·서버 액션·가드·주소 키·이탈 �
     '@/lib/site-brand-server', '@/lib/site-logo-server', '@/lib/site-notice-popup-server', '@/lib/site-notice-popup-server',
   ])
   assert.deepEqual(items.db, [])
-  assert.deepEqual(items.guards, [...Array(11).fill('requireAdmin()'), "requireAdminPagePermission('site.manage')", "requireAdminPagePermission('site.manage')"])
+  // 28번: 구매 고지의 두 일수 저장 액션(saveMarketDownloadPeriodDaysAction)이 늘어 requireAdmin() 이 11 → 12
+  assert.deepEqual(items.guards, [...Array(12).fill('requireAdmin()'), "requireAdminPagePermission('site.manage')", "requireAdminPagePermission('site.manage')"])
   assert.deepEqual(items.searchParamKeys, [])
   assert.deepEqual(items.confirm, [])
   assert.deepEqual(items.alert, [])
-  // 이탈 경고 훅은 구매 고지 폼의 지금 호출 그대로 1개(5-3). 저장 줄은 훅을 부르지 않는다.
-  assert.deepEqual(items.guardHook, ['useUnsavedChangesGuard(hasChanges)'])
+  // 이탈 경고 훅은 구매 고지 폼의 호출 1개(5-3). 저장 줄은 훅을 부르지 않는다. 28번: 저장하지 않은 두 일수(숫자 칸)도 경고 대상에 든다.
+  assert.deepEqual(items.guardHook, ['useUnsavedChangesGuard(hasChanges || daysChanged)'])
 })
 
 test('/admin/footer: 저장 액션 호출·인자는 그대로(동의 문구·지문이 바뀌지 않게 같은 값을 보낸다)', () => {
@@ -712,7 +717,12 @@ test('/admin/footer: 저장 액션 호출·인자는 그대로(동의 문구·�
   ])
   assert.deepEqual(calls('saveSignupConsentTextsAction'), ['saveSignupConsentTextsAction(texts)'])
   assert.deepEqual(calls('saveMarketPurchasePolicyAction'), [
-    'saveMarketPurchasePolicyAction({ texts: draft, consentKeys: consentDraft, cartTexts: cartDraft, cartInsufficientTexts: insufficientDraft, expectedVersion: saved.policy.version, })',
+    // 28번: 새 문구 8개 가운데 편집칸이 있는 키(extraTexts)를 함께 보낸다(지문과 무관한 글)
+    'saveMarketPurchasePolicyAction({ texts: draft, consentKeys: consentDraft, cartTexts: cartDraft, cartInsufficientTexts: insufficientDraft, extraTexts: extraDraft, expectedVersion: saved.policy.version, })',
+  ])
+  // 28번 2-2: 두 일수는 문구와 따로, 폼을 연 때의 편집 번호·두 일수와 함께 보낸다(낙관적 잠금)
+  assert.deepEqual(calls('saveMarketDownloadPeriodDaysAction'), [
+    'saveMarketDownloadPeriodDaysAction({ downloadHoldDays: draftDays.downloadHoldDays, downloadAfterDays: draftDays.downloadAfterDays, expectedVersion: saved.policy.version, expectedDownloadHoldDays: savedPeriod.downloadHoldDays, expectedDownloadAfterDays: savedPeriod.downloadAfterDays, })',
   ])
   // 공용 동의 편집기(pricing·footer 가 씀): 입력 처리(onChange·onClick·onCheckedChange) 16개가 옮기기 전과 글자까지 같다
   // → 편집기가 만드는 값(consentTitle·consentSummary·consentItems)이 같아 저장 내용·지문이 같다. 바뀐 것은 색·테두리·버튼 변형뿐.
@@ -791,6 +801,8 @@ test('/admin/footer: 저장 함수가 여럿인 주소 → 저장 함수마다 �
     'footer-client.tsx:handleSave',
     'notice-popup-admin.tsx:openConfirm',
     'purchase-policy-form.tsx:handleSave',
+    // 28번 2-2: 다운로드 기간 두 일수의 저장 줄(권한·저장 함수가 문구 저장과 다르다)
+    'purchase-policy-form.tsx:handleSaveDays',
     // 가입 동의 항목 편집 칸(ItemEditor 의 onSave = startSave(draft))·안내 문구 저장
     'signup-consent-admin.tsx:onSave',
     'signup-consent-admin.tsx:saveTexts',

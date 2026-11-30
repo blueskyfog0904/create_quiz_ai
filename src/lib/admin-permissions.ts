@@ -51,6 +51,8 @@ export const ADMIN_PERMISSIONS = {
   'reviews.manage': { label: '후기 삭제·태그', requires: [], limits: {} },
   'pricing.manage': { label: '충전 상품(요금제)·결제 고지 문구 포함', requires: [], limits: {} },
   'site.manage': { label: '약관·푸터·로고·메뉴 이름', requires: [], limits: {} },
+  // 28번 묶음(2-3): 구매 고지 카드의 두 숫자 저장만. 카드가 사이트 기본 정보 화면에 있어 site.manage 가 함께 필요하다.
+  'purchase.periods.manage': { label: '자료 다운로드 기간(보관 일수·받은 뒤 일수) 변경', requires: ['site.manage'], limits: {} },
   'reports.view': { label: '매출 집계·CSV 내보내기', requires: ['orders.view'], limits: {} },
 } as const satisfies Record<string, AdminPermissionDefinition>
 

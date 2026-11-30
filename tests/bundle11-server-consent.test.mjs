@@ -198,10 +198,11 @@ test('개발 스위치 조건 셋: 개발 모드·VERCEL 없음·값 정확히 "
   }
 })
 
-test('캐시 키 v3·v2, 장바구니 뷰·충전 화면은 캐시 없이 읽음, 상세·보관함은 60초 캐시 그대로', () => {
+test('캐시 키 v4(28번: 두 일수·새 문구가 늘어 v3 → v4)·v2, 장바구니 뷰·충전 화면은 캐시 없이 읽음, 상세·보관함은 60초 캐시 그대로', () => {
   const market = read('src/lib/market-purchase-policy-server.ts')
   const point = read('src/lib/point-charge-policy-server.ts')
-  assert.match(market, /\[`\$\{MARKET_PURCHASE_POLICY_SETTING_KEY\}:v3`\]/)
+  assert.match(market, /\[`\$\{MARKET_PURCHASE_POLICY_SETTING_KEY\}:v4`\]/)
+  assert.doesNotMatch(market, /MARKET_PURCHASE_POLICY_SETTING_KEY\}:v3`/)
   assert.match(point, /\[`\$\{POINT_CHARGE_POLICY_SETTING_KEY\}:v2`\]/)
   const cart = read('src/lib/market-cart-server.ts')
   assert.match(cart, /readMarketPurchaseConsentUncached\(\)/)

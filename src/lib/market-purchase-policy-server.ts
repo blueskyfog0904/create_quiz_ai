@@ -5,10 +5,20 @@ import { revalidateTag, unstable_cache } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import {
   buildMarketPurchaseNoticeText,
+  buildMarketPurchaseNoticeTexts,
   fillMarketPurchasePolicyTexts,
+  hasMarketDownloadPlaceholder,
   MARKET_PURCHASE_POLICY_SETTING_KEY,
+  MARKET_PURCHASE_POLICY_TEXT_KEYS,
   parseMarketPurchaseNotice,
   parseMarketPurchasePolicy,
+  readMarketDownloadPeriodSetting,
+  readMarketPurchaseExtraTexts,
+  toMarketDownloadPeriodDays,
+  type MarketDownloadPeriodDays,
+  type MarketDownloadPeriodSetting,
+  type MarketPurchaseExtraTextKey,
+  type MarketPurchaseExtraTexts,
   type MarketPurchaseNotice,
   type MarketPurchasePolicy,
   type MarketPurchasePolicyTexts,
@@ -41,12 +51,37 @@ export function computeMarketPurchaseNoticeSha256(checkboxLabel: string, confirm
   return createHash('sha256').update(buildMarketPurchaseNoticeText(checkboxLabel, confirmNotice), 'utf8').digest('hex')
 }
 
-export function toMarketPurchasePolicyView(policy: MarketPurchasePolicy): MarketPurchasePolicyView {
-  const filled = fillMarketPurchasePolicyTexts(policy)
+// setting·extraTexts 를 넘기지 않으면 두 일수 없음·새 문구 없음(28번 전과 같은 값)으로 만든다.
+export function toMarketPurchasePolicyView(
+  policy: MarketPurchasePolicy,
+  setting: MarketDownloadPeriodSetting = { status: 'none' },
+  extraTexts: MarketPurchaseExtraTexts = readMarketPurchaseExtraTexts(null)
+): MarketPurchasePolicyView {
+  const downloadPeriod = toMarketDownloadPeriodDays(setting)
+  const filled = fillMarketPurchasePolicyTexts(policy, downloadPeriod)
+  // 28번 8-1 실패 범위 표: 두 일수가 없거나 틀려 채울 숫자가 없는데 새 자리표시가 남은 글은 비워 내려 준다(화면이 그 줄을 숨긴다 — 중괄호를 그대로 보이지 않음).
+  if (!downloadPeriod) {
+    for (const key of MARKET_PURCHASE_POLICY_TEXT_KEYS) {
+      if (hasMarketDownloadPlaceholder(filled[key])) filled[key] = ''
+    }
+  }
   return {
     ...filled,
     refundDays: policy.refundDays,
     noticeSha256: computeMarketPurchaseNoticeSha256(filled.checkboxLabel, filled.confirmNotice),
+    downloadPeriod,
+    downloadPeriodTexts: extraTexts,
+  }
+}
+
+// 28번 9-2: 1판(펼친 고지). 두 일수 규칙으로 구매를 닫아야 하면 null(DB record_purchase_notice_ack 의 1판 갈래와 같은 규칙).
+export function buildMarketPurchaseNotice(policy: MarketPurchasePolicy, setting: MarketDownloadPeriodSetting): MarketPurchaseNotice | null {
+  const texts = buildMarketPurchaseNoticeTexts(policy, setting)
+  if (!texts) return null
+  return {
+    ...texts,
+    noticeSha256: computeMarketPurchaseNoticeSha256(texts.checkboxLabel, texts.confirmNotice),
+    refundDays: policy.refundDays,
   }
 }
 
@@ -59,28 +94,53 @@ export function toMarketPurchaseNotice(view: MarketPurchasePolicyView): MarketPu
   }
 }
 
-async function readMarketPurchasePolicyFromDb(): Promise<MarketPurchasePolicy> {
+// 정책 한 행을 읽어 나눈 값. policy(필수 문구 8개·환불 기간)가 틀리면 throw 하고, 28번의 두 일수·새 문구는 따로 읽어
+// 없거나 깨져도 여기서 멈추지 않는다(8-1: 다운로드 기간 값 하나가 깨졌을 때 환불 처리까지 멈추지 않게).
+interface MarketPurchasePolicyRead {
+  policy: MarketPurchasePolicy
+  downloadPeriod: MarketDownloadPeriodSetting
+  extraTexts: MarketPurchaseExtraTexts
+}
+
+function toMarketPurchasePolicyRead(raw: Json | null): MarketPurchasePolicyRead {
+  const policy = parseMarketPurchasePolicy(raw)
+  if (!policy) throw new Error('MARKET_PURCHASE_POLICY_INVALID')
+  return { policy, downloadPeriod: readMarketDownloadPeriodSetting(raw), extraTexts: readMarketPurchaseExtraTexts(raw) }
+}
+
+async function readMarketPurchasePolicyRawFromDb(): Promise<Json | null> {
   const supabase = createAdminClient()
   const { data, error } = await supabase.from('system_settings')
     .select('value').eq('key', MARKET_PURCHASE_POLICY_SETTING_KEY).maybeSingle()
   if (error) throw error
-  const policy = parseMarketPurchasePolicy(data?.value ?? null)
-  if (!policy) throw new Error('MARKET_PURCHASE_POLICY_INVALID')
-  return policy
+  return data?.value ?? null
+}
+
+async function readMarketPurchasePolicyFromDb(): Promise<MarketPurchasePolicyRead> {
+  return toMarketPurchasePolicyRead(await readMarketPurchasePolicyRawFromDb())
 }
 
 // 캐시 함수 안에서는 실패를 throw 해서 null 이 캐시되지 않게 한다.
 const readCachedMarketPurchasePolicy = unstable_cache(
   readMarketPurchasePolicyFromDb,
-  // 8번: 키가 늘어(partialRefundConfirmNotice) 옛 캐시를 쓰지 않게 버전을 붙인다. 11번: 2판 키·판이 늘어 v3.
-  [`${MARKET_PURCHASE_POLICY_SETTING_KEY}:v3`],
+  // 8번: 키가 늘어(partialRefundConfirmNotice) 옛 캐시를 쓰지 않게 버전을 붙인다. 11번: 2판 키·판이 늘어 v3. 28번: 두 일수·새 문구가 늘어 v4.
+  [`${MARKET_PURCHASE_POLICY_SETTING_KEY}:v4`],
   { revalidate: 60, tags: [MARKET_PURCHASE_POLICY_SETTING_KEY] }
 )
 
-// 화면용(상품 상세·장바구니): 읽지 못하면 null — 상세 블록은 숨기고, 구매 버튼은 막는다.
+// 화면용(상품 상세·자료 보관함): 읽지 못하면 null — 상세 블록은 숨기고, 구매 버튼은 막는다.
 export async function getMarketPurchasePolicyView(): Promise<MarketPurchasePolicyView | null> {
   try {
-    return toMarketPurchasePolicyView(await readCachedMarketPurchasePolicy())
+    // 28번 12-3 개발 스위치: 미리보기 키 파일(두 일수·새 문구 초안)을 저장된 정책 위에 덮어 화면용 값을 만든다(캐시를 거치지 않음, 결제·기록 경로와 무관).
+    const previewKeys = isCheckoutConsentPreview() ? await readCheckoutConsentPreviewKeys('market') : null
+    if (previewKeys) {
+      const raw = await readMarketPurchasePolicyRawFromDb()
+      const screenRaw = { ...(raw as Record<string, Json>), ...(previewKeys as Record<string, Json>) }
+      const preview = toMarketPurchasePolicyRead(screenRaw)
+      return toMarketPurchasePolicyView(preview.policy, preview.downloadPeriod, preview.extraTexts)
+    }
+    const read = await readCachedMarketPurchasePolicy()
+    return toMarketPurchasePolicyView(read.policy, read.downloadPeriod, read.extraTexts)
   } catch (error) {
     console.error('구매 고지 설정 조회에 실패했습니다.', error)
     return null
@@ -90,7 +150,7 @@ export async function getMarketPurchasePolicyView(): Promise<MarketPurchasePolic
 // 돈이 움직이는 경로(환불 신청·관리자 승인)와 관리자 화면용: 캐시 없이 매번 읽는다. 읽지 못하면 null.
 export async function readMarketPurchasePolicyUncached(): Promise<MarketPurchasePolicy | null> {
   try {
-    return await readMarketPurchasePolicyFromDb()
+    return (await readMarketPurchasePolicyFromDb()).policy
   } catch (error) {
     console.error('구매 고지 설정 조회에 실패했습니다.', error)
     return null
@@ -110,7 +170,7 @@ function toMarketRefundPolicy(policy: MarketPurchasePolicy): MarketRefundPolicy 
 // 자료 보관함 목록용(요청당 한 번, 캐시 사용). 읽지 못하면 null — 목록·다운로드는 그대로, 환불 칸만 "확인할 수 없음".
 export async function getMarketRefundPolicyCached(): Promise<MarketRefundPolicy | null> {
   try {
-    return toMarketRefundPolicy(await readCachedMarketPurchasePolicy())
+    return toMarketRefundPolicy((await readCachedMarketPurchasePolicy()).policy)
   } catch (error) {
     console.error('환불 기간 설정 조회에 실패했습니다.', error)
     return null
@@ -135,6 +195,8 @@ export interface MarketPurchaseConsentRead {
   cartTexts: MarketCartTexts | null
   // 잔액 부족 충전 안내 틀({부족크레딧} 채우기 전)과 두 버튼 이름. 하나라도 없거나 깨지면 null.
   insufficientTexts: MarketCartInsufficientTexts | null
+  // 28번: 새 문구 8개(장바구니 '이미 구매한 자료' 안내·구매 완료 창 안내 등). 지문과 무관하고, 없거나 깨진 키만 null.
+  extraTexts: MarketPurchaseExtraTexts
   // 개발 스위치(10-1)가 켜져 있을 때만: 2판 키가 없거나 깨졌는지(띠에 보임)
   preview: { keysMissing: boolean } | null
 }
@@ -172,13 +234,19 @@ export async function readMarketPurchaseConsentUncached(): Promise<MarketPurchas
   if (!preview && storedFormat === null) {
     await recordCheckoutConsentUnavailableAlert('market', { screen: 'cart', reason: 'consent_format_invalid' })
   }
+  // 28번 2-1·9-2: 1판 고지도 두 일수 규칙으로 닫힐 수 있다(값이 틀림·하나만 있음, 체크 문구에 두 자리표시가 없음). 닫히면 경보를 남긴다.
+  const notice = consentFormat === 1 ? buildMarketPurchaseNotice(policy, readMarketDownloadPeriodSetting(raw)) : null
+  if (!preview && storedFormat === 1 && !notice) {
+    await recordCheckoutConsentUnavailableAlert('market', { screen: 'cart', reason: 'download_period_invalid' })
+  }
   return {
     policy,
     consentFormat,
-    notice: consentFormat === 1 ? toMarketPurchaseNotice(toMarketPurchasePolicyView(policy)) : null,
+    notice,
     consent,
     cartTexts,
     insufficientTexts: readMarketCartInsufficientTexts(screenRaw),
+    extraTexts: readMarketPurchaseExtraTexts(screenRaw),
     preview: preview ? { keysMissing: consent === null } : null,
   }
 }
@@ -292,7 +360,13 @@ export interface MarketPurchasePolicyAdminData {
   raw: Record<string, Json>
   storedFormat: CheckoutConsentFormat | null
   linksVisible: boolean
+  // 저장된 값으로 채운 1판 고지(두 일수가 있으면 세 자리표시를 모두 채운다). 1판이 닫히는 값인지는 legacyNoticeAvailable 로 본다.
   legacyNotice: MarketPurchaseNotice
+  // 28번: 1판으로 되돌렸을 때 결제가 열리는 값인지(두 일수 규칙 — buildMarketPurchaseNotice 가 null 이 아님)
+  legacyNoticeAvailable: boolean
+  // 28번: 저장된 두 일수(none = 아직 시행 전·끄기, on = 값 있음, invalid = 값이 틀려 결제가 닫힘)와 새 문구 8개(없거나 깨진 키는 null)
+  downloadPeriod: MarketDownloadPeriodSetting
+  extraTexts: MarketPurchaseExtraTexts
   // 저장된 값의 2판 묶음(링크 문서 검사 포함 — 결제 때와 같은 값). 키가 없거나 깨졌거나 링크가 닫히면 null.
   storedConsent: CheckoutConsentBundle | null
   // 링크 검사 없이 문구만으로 만든 묶음(링크가 닫혀도 문구 지문은 보여 준다)
@@ -314,12 +388,16 @@ export async function readMarketPurchasePolicyAdminUncached(): Promise<MarketPur
     } catch (footerError) {
       console.error('약관 문서 원본 조회에 실패했습니다.', footerError)
     }
+    const downloadPeriod = readMarketDownloadPeriodSetting(raw)
     return {
       policy,
       raw: raw as Record<string, Json>,
       storedFormat: readCheckoutConsentFormat(raw),
       linksVisible: areCheckoutConsentLinksVisible(rawFooter),
-      legacyNotice: toMarketPurchaseNotice(toMarketPurchasePolicyView(policy)),
+      legacyNotice: toMarketPurchaseNotice(toMarketPurchasePolicyView(policy, downloadPeriod)),
+      legacyNoticeAvailable: buildMarketPurchaseNotice(policy, downloadPeriod) !== null,
+      downloadPeriod,
+      extraTexts: readMarketPurchaseExtraTexts(raw),
       storedConsent: buildCheckoutConsentBundle('market', raw, policy.refundDays, rawFooter),
       storedConsentIgnoringLinks: buildCheckoutConsentBundleIgnoringLinks('market', raw, policy.refundDays),
       storedCartTexts: buildMarketCartTexts(raw),
@@ -338,12 +416,14 @@ export interface MarketPurchasePolicySaveInput {
   cartTexts: { cartCheckoutNotice: string; partialOwnedConfirmLabel: string } | null
   // 잔액 부족 충전 안내와 두 버튼 이름(지문과 무관). undefined·null 이면 건드리지 않는다.
   cartInsufficientTexts?: Partial<Record<MarketCartInsufficientKey, string>> | null
+  // 28번: 새 문구 8개 가운데 화면이 보낸 키(지문과 무관). undefined·null 이면 건드리지 않는다.
+  extraTexts?: Partial<Record<MarketPurchaseExtraTextKey, string>> | null
   // 폼을 연 때의 편집 번호(낙관적 잠금)
   expectedVersion: number
 }
 
-// 관리자 저장: 읽은 원본 jsonb 위에 문구 키만 덮고 version+1(11번: 자료도 낙관적 잠금). refundDays·consentFormat 은 DB 값 그대로.
-// 폼을 연 뒤 다른 곳에서 저장했으면(version 또는 refundDays 가 다르면) 저장하지 않는다. 검사는 부르는 쪽에서 먼저 한다.
+// 관리자 저장: 읽은 원본 jsonb 위에 문구 키만 덮고 version+1(11번: 자료도 낙관적 잠금). refundDays·consentFormat·두 일수는 DB 값 그대로.
+// 폼을 연 뒤 다른 곳에서 저장했으면(version·refundDays·두 일수가 다르면) 저장하지 않는다. 검사는 부르는 쪽에서 먼저 한다.
 export async function saveMarketPurchasePolicyTexts(input: MarketPurchasePolicySaveInput): Promise<{
   before: Record<string, Json>
   after: Record<string, Json>
@@ -379,6 +459,7 @@ export async function saveMarketPurchasePolicyTexts(input: MarketPurchasePolicyS
       partialOwnedConfirmLabel: input.cartTexts.partialOwnedConfirmLabel,
     } : {}),
     ...(input.cartInsufficientTexts ? Object.fromEntries(Object.entries(input.cartInsufficientTexts).filter(([, text]) => typeof text === 'string')) : {}),
+    ...(input.extraTexts ? Object.fromEntries(Object.entries(input.extraTexts).filter(([, text]) => typeof text === 'string')) : {}),
     version: nextVersion,
   }
   // 판은 입력으로 받지 않는다: 저장 전 원본 값 그대로(없으면 없음).
@@ -389,9 +470,91 @@ export async function saveMarketPurchasePolicyTexts(input: MarketPurchasePolicyS
     .eq('key', MARKET_PURCHASE_POLICY_SETTING_KEY)
     .eq('value->>refundDays', String(current.refundDays))
   query = typeof storedVersion === 'number' ? query.eq('value->>version', String(storedVersion)) : query.is('value->version', null)
+  // 28번: 문구를 검사한 뒤 두 일수가 바뀌었으면(다른 관리자의 숫자 저장·스크립트) 저장하지 않는다 — 자리표시 규칙이 두 일수에 달려 있다.
+  query = typeof before.downloadHoldDays === 'number' ? query.eq('value->>downloadHoldDays', String(before.downloadHoldDays)) : query.is('value->downloadHoldDays', null)
+  query = typeof before.downloadAfterDays === 'number' ? query.eq('value->>downloadAfterDays', String(before.downloadAfterDays)) : query.is('value->downloadAfterDays', null)
   const { data, error } = await query.select('key')
   if (error) throw new Error('구매 고지 저장에 실패했습니다.')
   if (!data || data.length !== 1) throw new Error('다른 곳에서 구매 고지 문구가 바뀌었습니다. 새로고침한 뒤 다시 저장해 주세요.')
   revalidateTag(MARKET_PURCHASE_POLICY_SETTING_KEY, { expire: 0 })
   return { before, after, beforePolicy: current, afterPolicy: { ...current, ...input.texts, version: nextVersion } }
+}
+
+export interface MarketDownloadPeriodDaysSaveInput extends MarketDownloadPeriodDays {
+  // 폼을 연 때의 편집 번호와 두 일수(낙관적 잠금 — 그대로일 때만 저장)
+  expectedVersion: number
+  expectedDownloadHoldDays: number
+  expectedDownloadAfterDays: number
+}
+
+// 28번 2-2: 관리자 화면의 두 일수 저장. 두 키만 바꾸고 version+1. 값 검사(1~3650 정수, 보관 일수 ≥ 환불 기간)와 권한 확인은 부르는 쪽(서버 액션)이 먼저 한다.
+// 처음 켜기·끄기는 여기서 하지 않는다(스크립트로만 — 문구·요약 줄·환불 기간을 함께 넣어야 한다): 저장된 두 일수가 없으면 거절.
+// 새 값으로 동의 글을 만들어 보고 만들어지지 않으면(결제가 닫히는 값) 저장하지 않는다.
+export async function saveMarketDownloadPeriodDays(input: MarketDownloadPeriodDaysSaveInput): Promise<{
+  before: Record<string, Json>
+  after: Record<string, Json>
+  policy: MarketPurchasePolicy
+  beforeDays: MarketDownloadPeriodDays
+  afterDays: MarketDownloadPeriodDays
+  versionBefore: number
+  versionAfter: number
+}> {
+  const supabase = createAdminClient()
+  const { data: row, error: readError } = await supabase.from('system_settings')
+    .select('value').eq('key', MARKET_PURCHASE_POLICY_SETTING_KEY).maybeSingle()
+  if (readError) throw new Error('구매 고지 설정을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.')
+  const raw = row?.value
+  const policy = parseMarketPurchasePolicy(raw ?? null)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !policy) {
+    throw new Error('구매 고지 설정을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.')
+  }
+  const before = raw as Record<string, Json>
+  const stored = readMarketDownloadPeriodSetting(before)
+  if (stored.status === 'none') {
+    throw new Error('자료 다운로드 기간이 아직 시행 전입니다. 처음 켜기와 끄기는 스크립트로만 합니다.')
+  }
+  if (stored.status === 'invalid') {
+    throw new Error('저장된 자료 다운로드 기간 값이 올바르지 않습니다. 개발 담당에게 알려 주세요.')
+  }
+  if (policy.version !== input.expectedVersion
+    || stored.downloadHoldDays !== input.expectedDownloadHoldDays || stored.downloadAfterDays !== input.expectedDownloadAfterDays) {
+    throw new Error('다른 곳에서 구매 고지 설정이 바뀌었습니다. 새로고침한 뒤 다시 저장해 주세요.')
+  }
+  const versionAfter = policy.version + 1
+  const after: Record<string, Json> = {
+    ...before,
+    downloadHoldDays: input.downloadHoldDays,
+    downloadAfterDays: input.downloadAfterDays,
+    version: versionAfter,
+  }
+  // 결제가 닫히는 값은 저장하지 않는다: 저장된 판의 동의 글이 새 값으로도 만들어져야 한다(링크 문서 검사는 숫자와 무관해 넣지 않는다).
+  const format = readCheckoutConsentFormat(before)
+  const afterSetting = readMarketDownloadPeriodSetting(after)
+  const builds = format === 2
+    ? buildCheckoutConsentBundleIgnoringLinks('market', after, policy.refundDays) !== null
+    : format === 1 && buildMarketPurchaseNotice(policy, afterSetting) !== null
+  if (!builds) {
+    throw new Error('이 값으로는 결제 동의 글을 만들 수 없어 저장하지 않았습니다. 구매 고지 문구(다운로드 기간 자리표시)를 먼저 확인해 주세요.')
+  }
+  const storedVersion = before.version
+  let query = supabase.from('system_settings')
+    .update({ value: after as unknown as Json, updated_at: new Date().toISOString() })
+    .eq('key', MARKET_PURCHASE_POLICY_SETTING_KEY)
+    .eq('value->>refundDays', String(policy.refundDays))
+    .eq('value->>downloadHoldDays', String(stored.downloadHoldDays))
+    .eq('value->>downloadAfterDays', String(stored.downloadAfterDays))
+  query = typeof storedVersion === 'number' ? query.eq('value->>version', String(storedVersion)) : query.is('value->version', null)
+  const { data, error } = await query.select('key')
+  if (error) throw new Error('자료 다운로드 기간 저장에 실패했습니다.')
+  if (!data || data.length !== 1) throw new Error('다른 곳에서 구매 고지 설정이 바뀌었습니다. 새로고침한 뒤 다시 저장해 주세요.')
+  revalidateTag(MARKET_PURCHASE_POLICY_SETTING_KEY, { expire: 0 })
+  return {
+    before,
+    after,
+    policy,
+    beforeDays: { downloadHoldDays: stored.downloadHoldDays, downloadAfterDays: stored.downloadAfterDays },
+    afterDays: { downloadHoldDays: input.downloadHoldDays, downloadAfterDays: input.downloadAfterDays },
+    versionBefore: policy.version,
+    versionAfter,
+  }
 }

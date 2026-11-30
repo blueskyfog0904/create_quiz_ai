@@ -151,7 +151,8 @@ test('library download buttons share the detail label rule instead of a separate
   assert.match(libraryView, /import \{ getMarketDownloadButtonLabels \} from '@\/lib\/market-download-label'/)
   assert.match(libraryView, /const downloadLabels = getMarketDownloadButtonLabels\(visibleV2Files\)/)
   assert.doesNotMatch(libraryView, /buildV2DownloadLabel|v2SubproductCount/)
-  assert.equal((libraryView.match(/downloadLabels\.get\(file\.id\) \?\? ''/g) ?? []).length, 3, 'v2 link text + aria-label + pending span')
+  // 28번: 같은 이름을 다운로드 기간 줄(파일마다 기한이 다를 때의 버튼 이름)과 처음 받기 확인 창에도 쓴다
+  assert.equal((libraryView.match(/downloadLabels\.get\(file\.id\) \?\? ''/g) ?? []).length, 5, 'v2 link text + aria-label + pending span + period line + first-download confirm')
   assert.equal(getMarketDownloadButtonLabel({ fileTypeLabel: 'PDF', subproductTitle: '워크북' }), '워크북(PDF)')
 })
 

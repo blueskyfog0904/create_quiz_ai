@@ -56,7 +56,8 @@ test('service role 클라이언트로 읽고, 관계마다 생성된 타입에 �
   }
   const types = read('src/types/supabase.ts')
   const fks = [...lib.matchAll(/!(\w+_fkey)\(/g)].map((match) => match[1])
-  assert.equal(fks.length, 9)
+  // 28번: 진단용 권한 조회가 출처 주문의 다운로드 기한을 함께 읽는다(관계 1개 추가 — 같은 FK)
+  assert.equal(fks.length, 10)
   for (const fk of fks) assert.ok(types.includes(`foreignKeyName: "${fk}"`), fk)
 })
 
@@ -70,7 +71,8 @@ test('개인정보: 회원은 email·display_tag만, 다운로드 기록은 시�
   }
   assert.match(lib, /\.from\('market_download_events'\)\s*\.select\('id, order_id, subproduct_file_id, created_at'\)/)
   // 진단용 추가 조회도 회원 정보는 더 읽지 않는다(권한은 id들, 환불 대기는 주문 id만).
-  assert.match(lib, /\.from\('market_entitlements'\)\s*\.select\('id, user_id, item_id, scope, status, subproduct_id, file_id, source_order_id'\)/)
+  // 28번: 출처 주문의 다운로드 기한만 더 읽는다(다운로드 route 와 같은 재료).
+  assert.match(lib, /\.from\('market_entitlements'\)\s*(\/\/[^\n]*\n\s*)?\.select\('id, user_id, item_id, scope, status, subproduct_id, file_id, source_order_id, source_order:market_purchase_orders!market_entitlements_order_workspace_fkey\(download_expires_at\)'\)/)
   assert.match(lib, /\.from\('market_refund_requests'\)\s*\.select\('order_id, refund_kind, refund_subproduct_ids'\)\s*\.eq\('target_kind', 'v2_order'\)\s*\.eq\('status', 'pending'\)/)
   assert.doesNotMatch(lib, /phone|ip_address|user_agent|select\('\*'|\*,|eligibility_snapshot|credit_consumptions|idempotency_key|checksum/)
   assert.match(client, /formatMemberDisplayName\(order\.user\?\.email, order\.user\?\.display_tag\)/)

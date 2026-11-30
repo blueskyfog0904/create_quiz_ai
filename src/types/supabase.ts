@@ -2558,6 +2558,8 @@ export type Database = {
           consent_details: Json | null
           consent_format: number
           created_at: string
+          download_after_days: number | null
+          download_hold_days: number | null
           id: string
           idempotency_key: string
           notice_sha256: string
@@ -2571,6 +2573,8 @@ export type Database = {
           consent_details?: Json | null
           consent_format?: number
           created_at?: string
+          download_after_days?: number | null
+          download_hold_days?: number | null
           id?: string
           idempotency_key: string
           notice_sha256: string
@@ -2584,6 +2588,8 @@ export type Database = {
           consent_details?: Json | null
           consent_format?: number
           created_at?: string
+          download_after_days?: number | null
+          download_hold_days?: number | null
           id?: string
           idempotency_key?: string
           notice_sha256?: string
@@ -2609,6 +2615,11 @@ export type Database = {
           checkout_batch_id: string | null
           created_at: string
           credit_consumptions: Json | null
+          download_after_days: number | null
+          download_expires_at: string | null
+          download_first_at: string | null
+          download_hold_days: number | null
+          download_reminded_expires_at: string | null
           id: string
           idempotency_key: string | null
           item_id: string
@@ -2616,6 +2627,7 @@ export type Database = {
           original_price_credits: number
           purchase_type: string
           refund_committed_credits: number
+          refund_period_days: number | null
           refunded_credits: number
           status: string
           updated_at: string
@@ -2627,6 +2639,11 @@ export type Database = {
           checkout_batch_id?: string | null
           created_at?: string
           credit_consumptions?: Json | null
+          download_after_days?: number | null
+          download_expires_at?: string | null
+          download_first_at?: string | null
+          download_hold_days?: number | null
+          download_reminded_expires_at?: string | null
           id?: string
           idempotency_key?: string | null
           item_id: string
@@ -2634,6 +2651,7 @@ export type Database = {
           original_price_credits?: number
           purchase_type: string
           refund_committed_credits?: number
+          refund_period_days?: number | null
           refunded_credits?: number
           status?: string
           updated_at?: string
@@ -2645,6 +2663,11 @@ export type Database = {
           checkout_batch_id?: string | null
           created_at?: string
           credit_consumptions?: Json | null
+          download_after_days?: number | null
+          download_expires_at?: string | null
+          download_first_at?: string | null
+          download_hold_days?: number | null
+          download_reminded_expires_at?: string | null
           id?: string
           idempotency_key?: string | null
           item_id?: string
@@ -2652,6 +2675,7 @@ export type Database = {
           original_price_credits?: number
           purchase_type?: string
           refund_committed_credits?: number
+          refund_period_days?: number | null
           refunded_credits?: number
           status?: string
           updated_at?: string
@@ -5570,6 +5594,17 @@ export type Database = {
         }
         Returns: Json
       }
+      admin_extend_market_download: {
+        Args: {
+          p_admin_id: string
+          p_expected_expires_at: string
+          p_new_last_day: string
+          p_order_id: string
+          p_reason: string
+          p_support_ticket_id: string
+        }
+        Returns: Json
+      }
       admin_list_bank_questions: {
         Args: {
           p_book_id?: string
@@ -5739,6 +5774,10 @@ export type Database = {
           p_result_token_hash: string
         }
         Returns: Json
+      }
+      claim_market_download_reminders: {
+        Args: { p_expires_at: string; p_kind: string; p_order_ids: string[] }
+        Returns: string[]
       }
       claim_payment_reconciliation_batch: {
         Args: { p_limit: number; p_run_id: string }
@@ -6165,6 +6204,15 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: Json
       }
+      market_download_reminder_candidates: {
+        Args: { p_kinds: string[]; p_limit: number }
+        Returns: {
+          expires_at: string
+          kind: string
+          order_id: string
+          user_id: string
+        }[]
+      }
       market_order_upgrade_blocker: {
         Args: { p_order_id: string }
         Returns: string
@@ -6173,6 +6221,8 @@ export type Database = {
         Args: { p_base_time: string; p_order_id: string }
         Returns: Json
       }
+      market_purchase_download_after_days: { Args: never; Returns: number }
+      market_purchase_download_hold_days: { Args: never; Returns: number }
       market_purchase_refund_days: { Args: never; Returns: number }
       market_rebuild_order_entitlements: {
         Args: { p_item_id: string; p_user_id: string }
@@ -6516,6 +6566,10 @@ export type Database = {
         Returns: Json
       }
       remind_unanswered_admin_work: { Args: never; Returns: undefined }
+      release_market_download_reminders: {
+        Args: { p_expires_at: string; p_order_ids: string[] }
+        Returns: number
+      }
       remove_market_cart_items: {
         Args: { p_ids: string[]; p_user_id: string }
         Returns: Json

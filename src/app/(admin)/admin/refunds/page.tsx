@@ -23,6 +23,7 @@ import { readMemberWithdrawalPolicy, readWithdrawnHeldOrderIds } from '@/lib/mem
 import { MEMBER_WITHDRAWAL_ERRORS, withdrawalText } from '@/lib/member-withdrawal'
 import { attachMemberContacts, recordMemberAccess } from '@/lib/admin-member-access-log-server'
 import { readPiiAllowedContacts } from '@/lib/site-board-server'
+import { listMarketRefundRemainingDownloadWarnings } from '@/lib/market-refunds'
 
 // 판정 실패는 화면 오류 안내라 코드에 둔다(정책 문구 자리는 판정 성공 때의 안내다).
 const HELD_ORDER_CHECK_FAILED_NOTICE = '탈퇴 회원 보류 주문인지 확인하지 못해 지금은 처리할 수 없습니다. 새로고침해 주세요.'
@@ -193,8 +194,20 @@ export default async function AdminRefundsPage() {
         loadErrors.push('문제마켓 환불 회원 정보')
         sessionMarketRefunds = (marketRefundRequests ?? []).map((row) => ({ ...row, user: null }))
     }
-    const marketRefundRows = [...sessionMarketRefunds, ...withdrawnMarketRefunds]
+    // 28번(계획 15절 1): 대기 중인 일부 환불(부분·대상 지정 예외)을 승인하면 남는 자료 가운데 그 회원의 다른 주문 권한에 기대게 되는 것이 있고
+    // 그 주문의 다운로드 기한이 이미 끝났거나 먼저 끝나면 승인 창에 경고를 보인다. 읽기 조회뿐이고 승인을 막지 않는다. 읽지 못하면 null(경고 없이 진행).
+    const marketRefundRows = await Promise.all([...sessionMarketRefunds, ...withdrawnMarketRefunds]
         .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map(async (row) => {
+            const targets = row.refund_subproduct_ids ?? []
+            if (row.status !== 'pending' || !row.order_id || targets.length === 0) return { ...row, remainingDownloadWarnings: [] }
+            try {
+                return { ...row, remainingDownloadWarnings: await listMarketRefundRemainingDownloadWarnings({ orderId: row.order_id, refundSubproductIds: targets }) }
+            } catch (error) {
+                console.error('[admin-refunds] 남는 자료의 다운로드 기한을 읽지 못했습니다.', { message: error instanceof Error ? error.message : String(error) })
+                return { ...row, remainingDownloadWarnings: null }
+            }
+        }))
 
     const salesStatus = canPayment ? await getPaymentSalesStatus() : null
 

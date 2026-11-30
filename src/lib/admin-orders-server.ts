@@ -18,6 +18,7 @@ import { createAdminClient } from '@/lib/supabase/bypass'
 import { readWithdrawnUserIdsForRedaction } from '@/lib/withdrawn-member-redaction-server'
 import { diagnoseMarketFileDownload, type MarketDownloadBlockReason, type MarketDownloadDiagnosis } from '@/lib/market-download-diagnosis'
 import { buildPendingMarketRefundScopes, isPendingRefundBlockingFile } from '@/lib/market-refund-rules'
+import { isMarketDownloadPeriodOpen } from '@/lib/market-download-period'
 
 // 관리자 '주문 조회 › 충전 결제'. 조회만 한다. 결제 표는 service role 전용이라 결제용 클라이언트로 읽는다.
 
@@ -326,6 +327,17 @@ export interface AdminMarketOrder {
     otherOrderIds: string[]
   }
   downloads: { count: number; latestAt: string | null; recent: Array<{ id: string; createdAt: string; fileName: string | null }> }
+  // 28번 6-3: 그 주문에 고정된 세 숫자(환불 기간·보관 일수·받은 뒤 일수), 처음 받은 시각, 지금 기한. 주문 상세의 '다운로드 기한' 줄과 [기한 다시 열기] 창이 쓴다.
+  // 기한 없는 주문(시행 전 구매)은 holdDays·afterDays·expiresAt 이 null 이다([기한 다시 열기] 대상 아님).
+  downloadPeriod: {
+    refundPeriodDays: number | null
+    holdDays: number | null
+    afterDays: number | null
+    firstAt: string | null
+    expiresAt: string | null
+    // 기한이 있고 이미 지났다
+    expired: boolean
+  }
   refunds: Array<{
     id: string
     status: string
@@ -355,6 +367,7 @@ export interface AdminMarketOrderListResult {
 // 과목까지 묶인 FK(…_workspace_fkey)가 많아 관계마다 FK 이름을 적는다.
 const MARKET_ORDER_COLUMNS = `
   id, workspace_subject, user_id, item_id, status, original_price_credits, charged_credits, created_at,
+  refund_period_days, download_hold_days, download_after_days, download_first_at, download_expires_at,
   user:profiles!market_purchase_orders_user_id_fkey(email, display_tag),
   item:market_items!market_purchase_orders_item_workspace_fkey(title, status, is_active, deleted_at),
   lines:market_purchase_lines!market_purchase_lines_order_workspace_fkey(
@@ -491,7 +504,8 @@ export async function listMarketOrdersForAdmin(input: {
       .limit(DOWNLOAD_EVENT_READ_LIMIT + 1),
     supabase
       .from('market_entitlements')
-      .select('id, user_id, item_id, scope, status, subproduct_id, file_id, source_order_id')
+      // 28번: 출처 주문의 다운로드 기한(다운로드 route 와 같은 재료 — 기한이 지난 주문의 권한은 진단에서도 건너뛴다)
+      .select('id, user_id, item_id, scope, status, subproduct_id, file_id, source_order_id, source_order:market_purchase_orders!market_entitlements_order_workspace_fkey(download_expires_at)')
       .in('user_id', Array.from(new Set(rows.map((row) => row.user_id))))
       .in('item_id', Array.from(new Set(rows.map((row) => row.item_id))))
       .eq('status', 'active'),
@@ -501,7 +515,10 @@ export async function listMarketOrdersForAdmin(input: {
   if (memberEntitlementsResult.error) throw new Error(memberEntitlementsResult.error.message)
   if (eventsResult.error) console.error('[admin-orders] 다운로드 기록을 읽지 못했습니다.', { message: eventsResult.error.message })
   const fileRows = filesResult.data ?? []
-  const memberEntitlements = memberEntitlementsResult.data ?? []
+  const memberEntitlements = (memberEntitlementsResult.data ?? []).map(({ source_order: sourceOrder, ...entitlement }) => ({
+    ...entitlement,
+    download_expires_at: sourceOrder?.download_expires_at ?? null,
+  }))
   const eventRows = (eventsResult.data ?? []).slice(0, DOWNLOAD_EVENT_READ_LIMIT)
   const fileNameById = new Map(fileRows.map((file) => [file.id, file.original_file_name]))
 
@@ -637,6 +654,14 @@ export async function listMarketOrdersForAdmin(input: {
             : files[0]?.diagnosis.reason ?? (noFileReason === 'file_missing' ? ownEntitlementReason ?? noFileReason : noFileReason),
           ownEntitlementReason,
           otherOrderIds: Array.from(new Set(currentFiles.flatMap((file) => file.diagnosis.entitlementOrderId ?? []))).filter((orderId) => orderId !== row.id),
+        },
+        downloadPeriod: {
+          refundPeriodDays: row.refund_period_days,
+          holdDays: row.download_hold_days,
+          afterDays: row.download_after_days,
+          firstAt: row.download_first_at,
+          expiresAt: row.download_expires_at,
+          expired: !isMarketDownloadPeriodOpen(row.download_expires_at),
         },
         downloads: {
           count: events.length,

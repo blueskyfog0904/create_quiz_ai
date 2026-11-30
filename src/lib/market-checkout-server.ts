@@ -25,6 +25,11 @@ export interface MarketCheckoutReceiptOrder {
   originalCredits: number
   chargedCredits: number
   upgradeBaseOrderId: string | null
+  // 28번 8-2 ⑤: 구매 완료 창에 보일 주문별 날짜(결제 뒤 주문 행에서 따로 읽어 붙인다 — market-cart-server.ts attachMarketCheckoutOrderPeriods).
+  // 읽지 못했으면 키가 없다(날짜 없이 안내 문장만 보인다). 기한 없는 주문은 downloadExpiresAt 이 null.
+  downloadExpiresAt?: string | null
+  // 환불 신청 마감(구매일 다음 날부터 그 주문의 환불 기간째 되는 날 24:00 한국 시간)
+  refundDeadline?: string | null
 }
 
 export interface MarketCheckoutReceipt {

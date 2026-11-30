@@ -52,7 +52,8 @@ test('14절: 패키지는 제목 왼쪽 체크박스(제목 label로 선택), �
   assert.match(itemActions, /const renderOptionSelectControl = \(key: string, checkboxClassName = 'border-\[var\(--studio-control-border\)\]', ariaLabel\?: string\) => \{/)
   assert.match(itemActions, /className=\{checkboxClassName\}/)
   // 잉크 블록 안 빈 파일 안내는 대비 충분한 글자색
-  assert.match(v2, /renderDownloadButtons\(dedupeQuestionPdfFiles\(downloadFiles\), INK_BLOCK_SUBTLE_TEXT_CLASS\)/)
+  // 28번: 셋째 인자(true)는 잉크 블록 안의 다운로드 기간 줄 글자색
+  assert.match(v2, /renderDownloadButtons\(dedupeQuestionPdfFiles\(downloadFiles\), INK_BLOCK_SUBTLE_TEXT_CLASS, true\)/)
   assert.match(v2, /min-h-16/)
 })
 
@@ -140,7 +141,8 @@ test('U3: 무료 샘플은 배지·장식 카드 없는 한 줄 행이고, 보�
   assert.match(sampleRow, /variant="brandOutline"\n\s+className="min-h-11 shrink-0"/)
   assert.match(sample, /onOpen=\{openSamplePreview\}/)
   // 7번 묶음: 보관함 안내 문장은 DB 문구(purchaseCompleteNotice)
-  const noticeStart = itemActions.indexOf('{purchasePolicy ? (\n        <p className="break-keep text-xs')
+  // 28번: 서버가 비워 내려 준 글(빈 글자)이면 줄을 숨기고, 다운로드 기간이 시행 중이면 본문 색(시행 전에는 흐린 글씨 그대로)
+  const noticeStart = itemActions.indexOf('{purchasePolicy?.purchaseCompleteNotice ? (\n        <p className={`break-keep text-xs')
   assert.ok(noticeStart > 0)
   const notice = itemActions.slice(noticeStart, itemActions.indexOf('<MarketCheckoutConfirmDialog'))
   assert.match(notice, /\{purchasePolicy\.purchaseCompleteNotice\}/)

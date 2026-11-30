@@ -29,8 +29,13 @@ test('market refund service performs eligibility checks, stale approval recheck,
   assert.match(marketRefunds, /export async function getMarketRefundEligibility/)
   // 7번 묶음: 환불 기간은 DB 값(refundPolicy.refundDays), 판정 기준 시각은 judgeAt(관리자 승인은 신청 시각), 거절 문구도 DB 값
   // 8번: 마감 = 구매일(KST) 다음 날부터 N일째 24:00 — DB market_refund_deadline 과 같은 공용 규칙(market-refund-rules)
-  assert.match(marketRefunds, /isWithinMarketRefundPeriod\(target\.purchasedAt, refundPolicy\.refundDays, options\.judgeAt \?\? new Date\(\)\)/)
-  assert.match(marketRefunds, /fillMarketRefundDays\(refundPolicy\.refundExpiredReason, refundPolicy\.refundDays\)/)
+  // 28번 7-2: 환불 기간은 그 주문에 고정된 값(refund_period_days)으로 세고, 값이 없을 때만 지금 설정 값을 쓴다. '기간 지남' 글의 숫자도 같은 값.
+  assert.match(marketRefunds, /const refundDays = refundPolicy \? target\.refundPeriodDays \?\? refundPolicy\.refundDays : null/)
+  assert.match(marketRefunds, /marketRefundDeadline\(target\.purchasedAt, refundDays\)/)
+  assert.match(marketRefunds, /isWithinMarketRefundPeriod\(target\.purchasedAt, refundDays, options\.judgeAt \?\? new Date\(\)\)/)
+  assert.match(marketRefunds, /fillMarketRefundDays\(refundPolicy\.refundExpiredReason, refundDays\)/)
+  // 주문 행을 판정 입력으로 옮기는 두 곳(신청·승인·거부가 타는 길, 보관함이 미리 읽은 값을 넘기는 길) 모두 그 값을 싣는다.
+  assert.equal((marketRefunds.match(/refundPeriodDays: (data|order)\.refund_period_days \?\? null,/g) ?? []).length, 2)
   assert.doesNotMatch(marketRefunds, /7일|addDays\([^)]*, 7\)/)
   assert.match(marketRefunds, /rpc\('approve_market_refund'/)
   assert.doesNotMatch(marketRefunds, /CreditService\.refundCredits/)

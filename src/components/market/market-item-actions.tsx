@@ -31,6 +31,9 @@ import type { MarketPurchasePolicyView } from '@/lib/market-purchase-policy'
 import { findConflictingSelection, type MarketSelectionLine } from '@/lib/market-selection-conflict'
 import { resolveBundleTitle, type MarketItemDetailDisplay } from '@/lib/market-item-options'
 import { MarketSampleRow } from './market-sample-row'
+import { buildMarketDownloadPeriodLines, isMarketDownloadFileBlocked } from '@/lib/market-download-period-view'
+import { MarketDownloadExpiredBadge, MarketDownloadPeriodLines } from './market-download-period-lines'
+import { useMarketFirstDownloadConfirm } from './market-first-download-confirm-dialog'
 
 interface MarketItemActionsProps {
   itemId: string
@@ -48,7 +51,8 @@ interface MarketItemActionsProps {
   subproducts?: MarketSubproductPublicSummary[]
   bundleOption?: MarketBundlePublicSummary | null
   downloadFiles?: MarketSubproductDownloadFile[]
-  // 구매 고지(DB 문구). 상세 아래 안내 줄(purchaseCompleteNotice)만 쓴다. 읽지 못했으면 null — 그 줄을 숨긴다.
+  // 구매 고지(DB 문구). 상세 아래 안내 줄(purchaseCompleteNotice)과 28번의 다운로드 기간 문구(보유 자료의 날짜 줄·처음 받기 확인 창)를 쓴다.
+  // 읽지 못했으면 null — 안내 줄을 숨기고 날짜는 줄 이름과 함께만 보인다.
   // 11번: 자료 구매는 장바구니로만 한다(상세 바로 구매·확인창 없음).
   purchasePolicy: MarketPurchasePolicyView | null
   // 19번: 상세 안내 문구(샘플 줄·HWP+PDF 기본 안내·전체구매 기본 제목, DB). 읽지 못했으면 null —
@@ -344,6 +348,8 @@ export default function MarketItemActions({
 }: MarketItemActionsProps) {
   const { redirectToLogin } = useLoginRedirect()
   const searchParams = useSearchParams()
+  // 28번(8-2 ⑭): 처음 받기 확인 창(자료 보관함과 같은 부품). 문구는 DB 값이다.
+  const firstDownload = useMarketFirstDownloadConfirm(purchasePolicy?.downloadPeriodTexts ?? null)
   // 방금 완료된 로그인의 증거. LoginCompleteDialog가 닫히면서 이 쿼리를 지운다.
   const isLoginCompletePending = searchParams.get('login') === 'success'
   const cartIntentConsumed = useRef(false)
@@ -702,7 +708,7 @@ export default function MarketItemActions({
     // 문제(PDF)의 PDF와 문제(HWP)에 포함된 PDF는 동일 내용이므로, 전자가 보이면 후자를 숨긴다.
     // 카테고리 매핑 실패(비활성 서브상품 등) 시에는 숨기지 않는 방향으로만 퇴화한다(fail-safe).
     const categorySlugBySubproductId = new Map(subproducts.map((subproduct) => [subproduct.id, subproduct.categorySlug]))
-    // 단, 전자가 모두 환불 심사로 막혀 있고 후자 중 받을 수 있는 것이 있으면 반대로 전자를 숨긴다(자료 보관함과 같은 규칙).
+    // 단, 전자가 모두 받을 수 없고(환불 심사 중·다운로드 기간 종료) 후자 중 받을 수 있는 것이 있으면 반대로 전자를 숨긴다(자료 보관함과 같은 규칙).
     const dedupeQuestionPdfFiles = (files: MarketSubproductDownloadFile[]) => {
       const isPdfOf = (file: MarketSubproductDownloadFile, slug: string) => (
         categorySlugBySubproductId.get(file.subproductId) === slug
@@ -710,32 +716,40 @@ export default function MarketItemActions({
       )
       const questionPdfPdfs = files.filter((file) => isPdfOf(file, 'question_pdf'))
       if (questionPdfPdfs.length === 0) return files
-      const hiddenSlug = questionPdfPdfs.every((file) => file.pendingRefundBlocked) &&
-        files.some((file) => isPdfOf(file, 'question_hwp') && !file.pendingRefundBlocked)
+      const hiddenSlug = questionPdfPdfs.every((file) => isMarketDownloadFileBlocked(file)) &&
+        files.some((file) => isPdfOf(file, 'question_hwp') && !isMarketDownloadFileBlocked(file))
         ? 'question_pdf'
         : 'question_hwp'
       return files.filter((file) => !isPdfOf(file, hiddenSlug))
     }
 
-    // emptyTextClassName: 잉크 블록 안에서는 대비가 충분한 글자색을 넘긴다.
-    const renderDownloadButtons = (files: MarketSubproductDownloadFile[], emptyTextClassName = 'text-[var(--studio-muted)]') => {
+    // emptyTextClassName: 잉크 블록 안에서는 대비가 충분한 글자색을 넘긴다. onInk: 잉크 블록 안의 날짜 줄 글자색.
+    const renderDownloadButtons = (files: MarketSubproductDownloadFile[], emptyTextClassName = 'text-[var(--studio-muted)]', onInk = false) => {
       if (files.length === 0) {
         return <p className={`text-xs font-medium ${emptyTextClassName}`}>다운로드 가능한 파일을 준비 중입니다.</p>
       }
 
       const downloadLabels = getMarketDownloadButtonLabels(files)
+      // 28번(8-2 ⑧): 받기 전·받은 뒤 날짜 줄(자료 보관함과 같은 규칙). 날짜는 주문에 찍힌 기한만 보고 그린다.
+      const periodLines = buildMarketDownloadPeriodLines(
+        files.map((file) => ({ ...file, label: downloadLabels.get(file.id) ?? '' })),
+        purchasePolicy?.downloadPeriodTexts ?? null,
+        { showUnlimited: Boolean(purchasePolicy?.downloadPeriod) }
+      )
       return (
+        <>
         <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
           {files.some((file) => file.pendingRefundBlocked) && (
             <span className="inline-flex items-center rounded-full bg-[var(--studio-highlight)] px-2.5 py-0.5 text-xs font-semibold text-[var(--studio-ink)]">
               환불 심사 중 (다운로드 제한)
             </span>
           )}
+          {files.some((file) => file.downloadExpired) && <MarketDownloadExpiredBadge />}
           {files.map((file) => {
             const downloadLabel = downloadLabels.get(file.id) ?? ''
 
-            // 환불 심사 중이라 받을 수 없는 파일은 누를 수 없게 보여 준다(서버도 막는다).
-            if (file.pendingRefundBlocked) {
+            // 환불 심사 중이거나 다운로드 기간이 끝나 받을 수 없는 파일은 누를 수 없게 보여 준다(서버도 막는다).
+            if (isMarketDownloadFileBlocked(file)) {
               return (
                 <span key={file.id} className={`${MARKET_DOWNLOAD_BUTTON_CLASS} inline-flex cursor-not-allowed items-center opacity-50`}>
                   <FileTypeDocIcon code={file.fileTypeCode} />
@@ -744,9 +758,15 @@ export default function MarketItemActions({
               )
             }
 
+            const href = buildV2DownloadUrl(itemId, file.id)
             return (
               <Button key={file.id} asChild className={MARKET_DOWNLOAD_BUTTON_CLASS}>
-                <a href={buildV2DownloadUrl(itemId, file.id)} aria-label={`${downloadLabel} 다운로드`}>
+                {/* 처음 받는 주문이면(기간이 있는 주문) 확인 창을 먼저 띄운다. 그 밖에는 지금처럼 바로 받는다. */}
+                <a
+                  href={href}
+                  aria-label={`${downloadLabel} 다운로드`}
+                  onClick={(event) => { firstDownload.confirmIfFirst(event, file, { href, label: downloadLabel }) }}
+                >
                   <FileTypeDocIcon code={file.fileTypeCode} />
                   {downloadLabel}
                 </a>
@@ -754,6 +774,8 @@ export default function MarketItemActions({
             )
           })}
         </div>
+        <MarketDownloadPeriodLines lines={periodLines} onInk={onInk} className="mt-1.5 text-right" />
+        </>
       )
     }
 
@@ -854,7 +876,7 @@ export default function MarketItemActions({
             ) : null}
 
             {bundleOption.owned ? (
-              <div className="mt-4">{renderDownloadButtons(dedupeQuestionPdfFiles(downloadFiles), INK_BLOCK_SUBTLE_TEXT_CLASS)}</div>
+              <div className="mt-4">{renderDownloadButtons(dedupeQuestionPdfFiles(downloadFiles), INK_BLOCK_SUBTLE_TEXT_CLASS, true)}</div>
             ) : null}
           </section>
         ) : null}
@@ -874,14 +896,14 @@ export default function MarketItemActions({
               <ul className="divide-y divide-[var(--studio-border)] overflow-hidden rounded-[var(--studio-radius-card)] border border-[var(--studio-border)]">
                 {subproducts.map((subproduct) => {
                   if (subproduct.categorySlug === 'question_pdf' && hasOwnedPdfInclusiveHwp) {
-                    // 예외: 문제(HWP) 쪽 PDF가 환불 심사로 모두 막혀 있고 이 문제(PDF)의 파일은 받을 수 있으면 숨기지 않는다.
+                    // 예외: 문제(HWP) 쪽 PDF가 모두 받을 수 없고(환불 심사 중·다운로드 기간 종료) 이 문제(PDF)의 파일은 받을 수 있으면 숨기지 않는다.
                     const hwpSidePdfs = downloadFiles.filter((file) => (
                       categorySlugBySubproductId.get(file.subproductId) === 'question_hwp'
                       && file.fileTypeCode.toLowerCase() === 'pdf'
                     ))
                     const keepVisible = hwpSidePdfs.length > 0
-                      && hwpSidePdfs.every((file) => file.pendingRefundBlocked)
-                      && (filesBySubproduct.get(subproduct.id) ?? []).some((file) => !file.pendingRefundBlocked)
+                      && hwpSidePdfs.every((file) => isMarketDownloadFileBlocked(file))
+                      && (filesBySubproduct.get(subproduct.id) ?? []).some((file) => !isMarketDownloadFileBlocked(file))
                     if (!keepVisible) {
                       return null
                     }
@@ -1066,11 +1088,15 @@ export default function MarketItemActions({
         </>
       )}
 
-      {purchasePolicy ? (
-        <p className="break-keep text-xs leading-5 text-[var(--studio-muted)]">
+      {/* 28번(8-2 ②): 다운로드 기간이 시행 중이면 기간 문장이 든 이 안내를 본문 색으로 보인다(시행 전에는 지금의 흐린 글씨 그대로).
+          채울 숫자가 없어 서버가 비워 내려 준 글(빈 글자)이면 줄을 숨긴다. */}
+      {purchasePolicy?.purchaseCompleteNotice ? (
+        <p className={`break-keep text-xs leading-5 ${purchasePolicy.downloadPeriod ? 'text-[var(--studio-text)]' : 'text-[var(--studio-muted)]'}`}>
           {purchasePolicy.purchaseCompleteNotice}
         </p>
       ) : null}
+
+      {firstDownload.dialog}
 
       {/* 로그인 완료 Dialog가 닫힌(login 쿼리가 지워진) 뒤에 연다. 두 모달이 겹치지 않게 한다. */}
       <Dialog

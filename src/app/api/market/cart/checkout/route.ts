@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { buildCreditBalanceResponseFields, getCreditBalanceSnapshot, selectDisplayBalance } from '@/lib/credit-balance'
-import { getMarketCheckoutReceipt, guardMarketCartRequest, marketCartErrorResponse } from '@/lib/market-cart-server'
+import { attachMarketCheckoutOrderPeriods, getMarketCheckoutReceipt, guardMarketCartRequest, marketCartErrorResponse } from '@/lib/market-cart-server'
 import { runMarketCheckout } from '@/lib/market-checkout-server'
 import { isMarketV2PurchaseEnabled } from '@/lib/market-purchase'
 import { checkMemberConsentForApi, consentBlockResponse } from '@/lib/consent-guard-server'
@@ -126,10 +126,12 @@ export async function POST(request: NextRequest) {
   }
 
   const snapshot = await getCreditBalanceSnapshot(guard.userId)
+  // 28번 8-2 ⑤: 구매 완료 창에 보일 주문별 날짜를 붙인다(읽기 실패해도 성공 응답은 그대로 — 날짜만 빠진다).
+  const receipt = await attachMarketCheckoutOrderPeriods(guard.userId, outcome.receipt)
 
   return NextResponse.json({
     success: true,
-    data: outcome.receipt,
+    data: receipt,
     alreadyCompleted: outcome.receipt.alreadyCompleted,
     ...buildCreditBalanceResponseFields(snapshot),
     message: `선택한 자료 ${outcome.receipt.orders.length}건 구매가 완료되었습니다.`,

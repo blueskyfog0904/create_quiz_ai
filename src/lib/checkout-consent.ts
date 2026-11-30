@@ -13,7 +13,8 @@ export type CheckoutConsentLinkKey = (typeof CHECKOUT_CONSENT_LINK_KEYS)[number]
 
 export const CHECKOUT_CONSENT_TITLE_MAX = 26
 export const CHECKOUT_CONSENT_SUMMARY_LINE_MAX = 120
-export const CHECKOUT_CONSENT_MARKET_SUMMARY_TOTAL_MAX = 220
+// 28번 9-2: 요약 줄이 한 줄(다운로드 기간) 늘어 합계 한도를 220 → 340 으로 올렸다(SQL build_checkout_consent_v2 와 같은 값).
+export const CHECKOUT_CONSENT_MARKET_SUMMARY_TOTAL_MAX = 340
 export const CHECKOUT_CONSENT_ITEMS_MAX = 6
 export const CHECKOUT_CONSENT_ITEM_LABEL_MAX = 30
 export const CHECKOUT_CONSENT_TEXT_KEYS_MAX = 6
@@ -22,6 +23,10 @@ export const CHECKOUT_CONSENT_REQUIRED_MARK = '[필수]'
 export const CHECKOUT_CONSENT_LINK_PREFIX = '링크:'
 
 export const MARKET_REFUND_PERIOD_PLACEHOLDER = '{자료환불기간}'
+// 28번(계획 docs/plan-bundle28-download-period.md 9절): 자료 다운로드 기간 두 일수의 자리표시(정책 키 downloadHoldDays·downloadAfterDays).
+export const MARKET_DOWNLOAD_HOLD_PLACEHOLDER = '{자료보관기간}'
+export const MARKET_DOWNLOAD_AFTER_PLACEHOLDER = '{자료다운로드기간}'
+export const MARKET_DOWNLOAD_PERIOD_DAYS_MAX = 3650
 export const POINT_CHARGE_REFUND_PERIOD_PLACEHOLDER = '{충전환불기간}'
 export const POINT_CHARGE_VALIDITY_PLACEHOLDER = '{충전유효기간}'
 
@@ -42,6 +47,7 @@ export interface CheckoutConsentSpec {
   requiredTargets: string[]
 }
 
+// 자료(market)는 다운로드 기간 두 일수가 없을 때의 사양이다. 두 일수가 있으면 getCheckoutConsentSpec 이 아래 줄과 자리표시를 더한다.
 export const CHECKOUT_CONSENT_SPECS: Record<CheckoutConsentKind, CheckoutConsentSpec> = {
   market: {
     summaryRoles: [
@@ -83,6 +89,46 @@ export const CHECKOUT_CONSENT_SPECS: Record<CheckoutConsentKind, CheckoutConsent
   },
 }
 
+// 28번 9-2: 자료 다운로드 기간 요약 줄. 두 일수가 있으면 꼭 있어야 하고(순서 맨 앞, 두 자리표시 필수) 없으면 둘 수 없다.
+export const CHECKOUT_CONSENT_MARKET_DOWNLOAD_ROLE: CheckoutConsentSummaryRole = {
+  role: 'downloadPeriod',
+  required: true,
+  placeholders: [MARKET_DOWNLOAD_HOLD_PLACEHOLDER, MARKET_DOWNLOAD_AFTER_PLACEHOLDER],
+}
+
+export interface CheckoutConsentDownloadDays {
+  downloadHoldDays: number
+  downloadAfterDays: number
+}
+
+// 두 일수 읽기: 두 키가 모두 없으면 null(기간 없음), 둘 다 1~3650 정수면 값, 그 밖(하나만 있음·글자 "7"·7.5·0·3651·null)은 'invalid'(결제 닫힘).
+// 충전은 늘 null 이다. market-purchase-policy.ts 의 readMarketDownloadPeriodSetting·SQL 과 같은 규칙.
+export function readCheckoutConsentDownloadDays(kind: CheckoutConsentKind, value: unknown): CheckoutConsentDownloadDays | null | 'invalid' {
+  if (kind !== 'market') return null
+  const record = asRecord(value)
+  if (!record) return 'invalid'
+  const hasHold = Object.hasOwn(record, 'downloadHoldDays')
+  const hasAfter = Object.hasOwn(record, 'downloadAfterDays')
+  if (!hasHold && !hasAfter) return null
+  const hold = record.downloadHoldDays
+  const after = record.downloadAfterDays
+  if (!isDownloadPeriodDays(hold) || !isDownloadPeriodDays(after)) return 'invalid'
+  return { downloadHoldDays: hold, downloadAfterDays: after }
+}
+
+// 그 값에 적용할 사양. 자료에서 두 일수가 있으면 다운로드 기간 줄(맨 앞)과 두 자리표시가 더해진다. 두 일수가 틀리면 null(결제 닫힘).
+export function getCheckoutConsentSpec(kind: CheckoutConsentKind, value: unknown): CheckoutConsentSpec | null {
+  const base = CHECKOUT_CONSENT_SPECS[kind]
+  const days = readCheckoutConsentDownloadDays(kind, value)
+  if (days === 'invalid') return null
+  if (!days) return base
+  return {
+    ...base,
+    summaryRoles: [CHECKOUT_CONSENT_MARKET_DOWNLOAD_ROLE, ...base.summaryRoles],
+    placeholders: [...base.placeholders, MARKET_DOWNLOAD_HOLD_PLACEHOLDER, MARKET_DOWNLOAD_AFTER_PLACEHOLDER],
+  }
+}
+
 export interface CheckoutConsentTextItem {
   key: string
   label: string
@@ -107,6 +153,9 @@ export interface CheckoutConsentBundle {
   consentItems: CheckoutConsentItem[]
   noticeSha256: string
   refundDays: number
+  // 28번: 이 동의 글에 채운 자료 다운로드 기간 두 일수(기간이 없거나 충전이면 둘 다 null). 바깥에서 받은 묶음에 키가 없으면 null 로 읽는다.
+  downloadHoldDays: number | null
+  downloadAfterDays: number | null
 }
 
 export type CheckoutConsentBundleDraft = Omit<CheckoutConsentBundle, 'noticeSha256'>
@@ -153,6 +202,10 @@ function isNotBlank(text: string): boolean {
   return NOT_BLANK_PATTERN.test(text)
 }
 
+function isDownloadPeriodDays(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= MARKET_DOWNLOAD_PERIOD_DAYS_MAX
+}
+
 export function hasPeriodNumber(text: string): boolean {
   return DIGIT_PATTERN.test(text) || KOREAN_NUMBER_PERIOD_PATTERN.test(text) || KOREAN_PERIOD_WORD_PATTERN.test(text)
 }
@@ -175,9 +228,15 @@ export function hasCheckoutConsentKeys(value: unknown): boolean {
 }
 
 // 자리표시 채우기(5-1): 자료 {자료환불기간}→D, 충전 {충전환불기간}→D 다음 {충전유효기간}→Y. SQL replace() 와 같은 결과.
-export function fillCheckoutConsentText(kind: CheckoutConsentKind, text: string, refundDays: number): string {
+// 28번: 자료에 두 일수가 있으면 {자료보관기간}·{자료다운로드기간}도 채운다(없으면 그대로 둔다 — 검사가 남은 중괄호로 거절한다).
+export function fillCheckoutConsentText(kind: CheckoutConsentKind, text: string, refundDays: number,
+  downloadDays: CheckoutConsentDownloadDays | null = null): string {
   if (kind === 'market') {
-    return text.split(MARKET_REFUND_PERIOD_PLACEHOLDER).join(String(refundDays))
+    const filled = text.split(MARKET_REFUND_PERIOD_PLACEHOLDER).join(String(refundDays))
+    if (!downloadDays) return filled
+    return filled
+      .split(MARKET_DOWNLOAD_HOLD_PLACEHOLDER).join(String(downloadDays.downloadHoldDays))
+      .split(MARKET_DOWNLOAD_AFTER_PLACEHOLDER).join(String(downloadDays.downloadAfterDays))
   }
   return text
     .split(POINT_CHARGE_REFUND_PERIOD_PLACEHOLDER).join(String(refundDays))
@@ -185,9 +244,9 @@ export function fillCheckoutConsentText(kind: CheckoutConsentKind, text: string,
 }
 
 // 자리표시를 뺀 뒤 중괄호가 남는지(= 채운 뒤 중괄호가 남는지, 기간은 숫자라서 같다).
-function hasStrayBraces(kind: CheckoutConsentKind, text: string): boolean {
+function hasStrayBraces(spec: CheckoutConsentSpec, text: string): boolean {
   let rest = text
-  for (const placeholder of CHECKOUT_CONSENT_SPECS[kind].placeholders) rest = rest.split(placeholder).join('')
+  for (const placeholder of spec.placeholders) rest = rest.split(placeholder).join('')
   return /[{}]/.test(rest)
 }
 
@@ -209,7 +268,7 @@ interface StringRuleOptions {
   periodNumberForbidden: boolean
 }
 
-function checkConsentString(kind: CheckoutConsentKind, field: string, label: string, value: unknown, options: StringRuleOptions,
+function checkConsentString(spec: CheckoutConsentSpec, field: string, label: string, value: unknown, options: StringRuleOptions,
   problems: CheckoutConsentProblem[]): value is string {
   if (typeof value !== 'string') {
     problems.push({ field, message: `${label}을(를) 입력해 주세요.` })
@@ -228,7 +287,7 @@ function checkConsentString(kind: CheckoutConsentKind, field: string, label: str
     problems.push({ field, message: `${label}은(는) 한 줄로 입력해 주세요(줄바꿈 없음).` })
     return false
   }
-  if (hasStrayBraces(kind, value)) {
+  if (hasStrayBraces(spec, value)) {
     problems.push({ field, message: `${label}에는 정해진 자리표시 외의 중괄호를 쓸 수 없습니다.` })
     return false
   }
@@ -241,13 +300,15 @@ function checkConsentString(kind: CheckoutConsentKind, field: string, label: str
 
 // 2판 키 검사(4-3 (S)~(f)). 링크 문서가 보이는지((g))는 결제 때만 따로 본다. 문제가 없으면 빈 배열.
 export function checkCheckoutConsentKeys(kind: CheckoutConsentKind, value: unknown): CheckoutConsentProblem[] {
-  const spec = CHECKOUT_CONSENT_SPECS[kind]
   const problems: CheckoutConsentProblem[] = []
   const record = asRecord(value)
   if (!record) return [{ field: 'consentTitle', message: '정책 값을 읽지 못했습니다.' }]
+  // 28번: 두 일수가 틀리거나 하나만 있으면 닫는다. 두 일수가 있으면 다운로드 기간 줄·두 자리표시가 사양에 더해진다.
+  const spec = getCheckoutConsentSpec(kind, record)
+  if (!spec) return [{ field: 'consentSummary', message: '자료 다운로드 기간 값(보관 일수·받은 뒤 일수)이 올바르지 않아 결제가 막혀 있습니다. 개발 담당에게 알려 주세요.' }]
 
   // (a) 제목
-  if (checkConsentString(kind, 'consentTitle', '동의 제목', record.consentTitle,
+  if (checkConsentString(spec, 'consentTitle', '동의 제목', record.consentTitle,
     { oneLine: true, min: 1, max: CHECKOUT_CONSENT_TITLE_MAX, periodNumberForbidden: true }, problems)) {
     if ((record.consentTitle as string).includes(CHECKOUT_CONSENT_REQUIRED_MARK)) {
       problems.push({ field: 'consentTitle', message: `동의 제목에는 '${CHECKOUT_CONSENT_REQUIRED_MARK}'를 넣지 마세요. 결제 화면이 붙입니다.` })
@@ -271,7 +332,7 @@ export function checkCheckoutConsentKeys(kind: CheckoutConsentKind, value: unkno
         continue
       }
       const line = summary[role.role]
-      if (!checkConsentString(kind, field, '요약 줄', line,
+      if (!checkConsentString(spec, field, '요약 줄', line,
         { oneLine: true, min: 1, max: CHECKOUT_CONSENT_SUMMARY_LINE_MAX, periodNumberForbidden: true }, problems)) continue
       total += charLength(line as string)
       for (const placeholder of role.placeholders) {
@@ -312,7 +373,7 @@ export function checkCheckoutConsentKeys(kind: CheckoutConsentKind, value: unkno
     } else {
       keys.add(item.key)
     }
-    checkConsentString(kind, `${field}.label`, '항목 이름', item.label,
+    checkConsentString(spec, `${field}.label`, '항목 이름', item.label,
       { oneLine: true, min: 1, max: CHECKOUT_CONSENT_ITEM_LABEL_MAX, periodNumberForbidden: true }, problems)
     if (view === 'text') {
       const textKeys = item.textKeys
@@ -351,7 +412,7 @@ export function checkCheckoutConsentKeys(kind: CheckoutConsentKind, value: unkno
     const body = readCheckoutConsentTarget(kind, record, target)
     if (typeof body !== 'string' || !isNotBlank(body)) {
       problems.push({ field: `body:${target}`, message: '항목이 가리킨 본문이 비어 있습니다.' })
-    } else if (hasStrayBraces(kind, body)) {
+    } else if (hasStrayBraces(spec, body)) {
       problems.push({ field: `body:${target}`, message: '항목이 가리킨 본문에 정해진 자리표시 외의 중괄호가 있습니다.' })
     }
   }
@@ -363,9 +424,12 @@ export function buildCheckoutConsentDraft(kind: CheckoutConsentKind, value: unkn
   if (!Number.isInteger(refundDays) || refundDays <= 0) return null
   if (checkCheckoutConsentKeys(kind, value).length > 0) return null
   const record = value as Record<string, unknown>
-  const fill = (text: string) => fillCheckoutConsentText(kind, text, refundDays)
+  // 검사를 지났으므로 두 일수는 값이거나 없음(null)이고 사양도 있다.
+  const downloadDays = readCheckoutConsentDownloadDays(kind, record) as CheckoutConsentDownloadDays | null
+  const spec = getCheckoutConsentSpec(kind, record) as CheckoutConsentSpec
+  const fill = (text: string) => fillCheckoutConsentText(kind, text, refundDays, downloadDays)
   const summary = record.consentSummary as Record<string, string>
-  const consentSummary = CHECKOUT_CONSENT_SPECS[kind].summaryRoles
+  const consentSummary = spec.summaryRoles
     .filter((role) => Object.hasOwn(summary, role.role))
     .map((role) => fill(summary[role.role]))
   const consentItems = (record.consentItems as CheckoutConsentRawItem[]).map((item): CheckoutConsentItem => (
@@ -373,7 +437,15 @@ export function buildCheckoutConsentDraft(kind: CheckoutConsentKind, value: unkn
       ? { key: item.key, label: fill(item.label), view: 'text', texts: item.textKeys.map((target) => fill(readCheckoutConsentTarget(kind, record, target) as string)) }
       : { key: item.key, label: fill(item.label), view: 'link', link: item.link }
   ))
-  return { consentFormat: 2, consentTitle: fill(record.consentTitle as string), consentSummary, consentItems, refundDays }
+  return {
+    consentFormat: 2,
+    consentTitle: fill(record.consentTitle as string),
+    consentSummary,
+    consentItems,
+    refundDays,
+    downloadHoldDays: downloadDays?.downloadHoldDays ?? null,
+    downloadAfterDays: downloadDays?.downloadAfterDays ?? null,
+  }
 }
 
 // 원문(5-1): 줄을 LF 로 잇는다(끝 LF 없음, trim·정규화 없음). 묶음에서 다시 만든 원문의 sha256 = noticeSha256.
@@ -394,6 +466,11 @@ export function parseCheckoutConsentBundle(input: unknown): CheckoutConsentBundl
   if (typeof value.consentTitle !== 'string' || !isNotBlank(value.consentTitle)) return null
   if (typeof value.noticeSha256 !== 'string' || !SHA256_PATTERN.test(value.noticeSha256)) return null
   if (typeof value.refundDays !== 'number' || !Number.isInteger(value.refundDays) || value.refundDays <= 0) return null
+  // 28번: 두 일수는 키가 없으면(28번 전 DB 함수·충전) null. 있으면 둘 다 1~3650 정수여야 한다.
+  const downloadHoldDays = value.downloadHoldDays ?? null
+  const downloadAfterDays = value.downloadAfterDays ?? null
+  if ((downloadHoldDays === null) !== (downloadAfterDays === null)) return null
+  if (downloadHoldDays !== null && (!isDownloadPeriodDays(downloadHoldDays) || !isDownloadPeriodDays(downloadAfterDays))) return null
   if (!Array.isArray(value.consentSummary) || value.consentSummary.length < 1
     || !value.consentSummary.every((line) => typeof line === 'string' && isNotBlank(line))) return null
   if (!Array.isArray(value.consentItems) || value.consentItems.length < 1 || value.consentItems.length > CHECKOUT_CONSENT_ITEMS_MAX) return null
@@ -418,6 +495,8 @@ export function parseCheckoutConsentBundle(input: unknown): CheckoutConsentBundl
     consentItems: items,
     noticeSha256: value.noticeSha256,
     refundDays: value.refundDays,
+    downloadHoldDays: downloadHoldDays as number | null,
+    downloadAfterDays: downloadAfterDays as number | null,
   }
 }
 

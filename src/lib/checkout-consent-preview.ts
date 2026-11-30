@@ -32,3 +32,37 @@ export async function readCheckoutConsentPreviewKeys(kind: CheckoutConsentPrevie
     return null
   }
 }
+
+// 28번 묶음 12-3: 주문 기한을 덮는 개발 전용 파일(운영 DB 에 기한이 찍힌 주문이 없을 때 '받기 전·받은 뒤·오늘까지·기간 종료' 화면을 그려 보려고).
+// 켜는 법: `CHECKOUT_CONSENT_PREVIEW=2 DOWNLOAD_PERIOD_PREVIEW_ORDERS_FILE=output/b28-order-periods.json npm run dev`(위 스위치와 같은 조건일 때만 읽는다).
+// 모양: { "<주문 id>": { "downloadExpiresAt": "2027-01-08T15:00:00.000Z", "downloadFirstAt": null, "downloadAfterDays": 7 } }
+// 부르는 곳은 상품 상세·자료 보관함의 목록 함수 두 곳뿐이다(주문의 새 열을 읽은 바로 뒤 — 계약 시험이 고정).
+// 다운로드 route·결제·기록·환불 경로에는 넣지 않는다(화면에 보이는 값만 덮는다. 실제 받기는 DB 의 주문 기한으로 판정한다).
+export interface DownloadPeriodPreviewOrder {
+  downloadExpiresAt: string | null
+  downloadFirstAt: string | null
+  downloadAfterDays: number | null
+}
+
+export async function readDownloadPeriodPreviewOrders(): Promise<Map<string, DownloadPeriodPreviewOrder> | null> {
+  const file = process.env.DOWNLOAD_PERIOD_PREVIEW_ORDERS_FILE
+  if (!isCheckoutConsentPreview() || !file) return null
+  try {
+    const { readFile } = await import('node:fs/promises')
+    const parsed = JSON.parse(await readFile(file, 'utf8')) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const orders = new Map<string, DownloadPeriodPreviewOrder>()
+    for (const [orderId, raw] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const value = raw as Record<string, unknown>
+      orders.set(orderId, {
+        downloadExpiresAt: typeof value.downloadExpiresAt === 'string' ? value.downloadExpiresAt : null,
+        downloadFirstAt: typeof value.downloadFirstAt === 'string' ? value.downloadFirstAt : null,
+        downloadAfterDays: typeof value.downloadAfterDays === 'number' ? value.downloadAfterDays : null,
+      })
+    }
+    return orders
+  } catch {
+    return null
+  }
+}

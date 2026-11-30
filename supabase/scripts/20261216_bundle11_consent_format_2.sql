@@ -23,6 +23,11 @@ DECLARE
     ARRAY['public.build_market_cart_texts(jsonb)', '604251e0a0b5f85b58aaeccb0c593d05'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
   ];
+  -- 28번 묶음(20261228100000)이 다시 정의한 두 동의 함수는 28번 값도 받는다(계획 docs/plan-bundle28-download-period.md 9-3). '서명 md5' 꼴.
+  c_functions_b28 constant text[] := ARRAY[
+    'public.record_purchase_notice_ack(uuid,uuid,text,text) b6d100f31176c311894f67e9723bb5ae',
+    'public.build_checkout_consent_v2(text,jsonb,integer) 39a609ab44586188b0e186c5550b8e0d'
+  ];
   v_actor uuid;
   v_market jsonb;
   v_point jsonb;
@@ -36,7 +41,9 @@ BEGIN
   END IF;
   -- 네 함수가 11번 값, 작업 기록 함수가 그대로(계획 5-5·5-6)
   FOR i IN 1 .. array_length(c_functions, 1) LOOP
-    IF to_regprocedure(c_functions[i][1]) IS NULL OR md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2] THEN
+    IF to_regprocedure(c_functions[i][1]) IS NULL
+       OR (md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2]
+           AND NOT ((c_functions[i][1] || ' ' || md5(pg_get_functiondef(to_regprocedure(c_functions[i][1])))) = ANY (c_functions_b28))) THEN
       RAISE EXCEPTION '%: % is not the expected definition', c_tag, c_functions[i][1];
     END IF;
   END LOOP;

@@ -34,6 +34,10 @@ const ORDER_B = '55555555-5555-4555-8555-555555555555'
 const entitlementB = { ...entitlement, id: 'ent-b', scope: 'item', subproduct_id: null, source_order_id: ORDER_B }
 const refundB = { ...refund, id: 'rb', order_id: ORDER_B }
 const ORDER_F = '66666666-6666-4666-8666-666666666666'
+// 28번: 출처 주문의 다운로드 기한. DB 조회(PostgREST)는 권한 행 안에 source_order 로 돌려주고, route·진단은 그 값을 권한에 옮겨 판정한다.
+const PAST = '2020-01-01T15:00:00.000Z'
+const FUTURE = '2999-01-01T15:00:00.000Z'
+const period = (row, expiresAt) => ({ ...row, source_order: { download_expires_at: expiresAt, download_first_at: null, download_after_days: 7 } })
 
 // [이름, DB 상태, 기대 사유(null = 다운로드 가능)] — 현재 규칙이 구분하는 모든 경우.
 // entitlements는 그 회원이 그 상품에 가진 권한 전부(주문 무관)이고, 관리자 화면이 보는 주문은 ORDER_ID(주문 A)다.
@@ -86,13 +90,26 @@ const CASES = [
   // 12번: 회원 단위 정지('다운로드도 막기')는 파일 판정보다 먼저 막고, 다운로드를 막지 않은 정지는 그대로 받는다.
   ['이용 정지(다운로드도 막음)', { ...normal, memberSuspension: { blocksDownload: true } }, 'member_suspended'],
   ['이용 정지(다운로드는 열어 둠)', { ...normal, memberSuspension: { blocksDownload: false } }, null],
+  // 28번 5절: 다운로드 기한. 기한이 없거나(시행 전 구매) 남은 주문의 권한으로만 받는다. 기한 지난 권한은 건너뛴다.
+  ['기한이 남은 주문', { ...normal, entitlements: [period(entitlement, FUTURE)] }, null],
+  ['기한이 지난 주문의 권한뿐', { ...normal, entitlements: [period(entitlement, PAST)] }, 'download_period_expired'],
+  ['권한 2개, 둘 다 기한 지남', { ...normal, entitlements: [period(entitlement, PAST), period(entitlementB, PAST)] }, 'download_period_expired'],
+  ['좁은 권한(주문 A)은 기한이 지났고 넓은 권한(주문 B)이 남음 → 주문 B 에 붙는다', { ...normal, entitlements: [period(entitlement, PAST), period(entitlementB, FUTURE)] }, null, ORDER_B],
+  ['좁은 권한(주문 A)은 기한이 지났고 주문 B 는 기한 없는 주문 → 주문 B', { ...normal, entitlements: [period(entitlement, PAST), entitlementB] }, null, ORDER_B],
+  ['주문 A 는 기한이 남고 주문 B 는 지남 → 주문 A', { ...normal, entitlements: [period(entitlement, FUTURE), period(entitlementB, PAST)] }, null, ORDER_ID],
+  ['주문 A 환불 대기(기한 남음) + 주문 B 기한 지남 → 환불 심사 안내가 먼저', { ...normal, entitlements: [period(entitlement, FUTURE), period(entitlementB, PAST)], refunds: [refund] }, 'pending_refund'],
+  ['환불 대기이면서 기한도 지난 권한뿐 → 환불 심사 안내가 먼저', { ...normal, entitlements: [period(entitlement, PAST)], refunds: [refund] }, 'pending_refund'],
+  ['주문 A 환불 대기 + 주문 B 기한 남음 → 주문 B', { ...normal, entitlements: [entitlement, period(entitlementB, FUTURE)], refunds: [refund] }, null, ORDER_B],
+  ['기한 지남 + 주문 정보 없음 → 기간 종료 안내가 먼저', { ...normal, entitlements: [period(entitlement, PAST), { ...entitlementB, source_order_id: null }] }, 'download_period_expired'],
 ]
 
 // 관리자 조회(admin-orders-server.ts의 listMarketOrdersForAdmin)가 주문 A를 볼 때 만드는 입력과 같은 재료:
 // 회원이 그 상품에 가진 사용 가능 권한 전부 + 주문 A의 회수된 권한, 그리고 그 사용 가능 권한들의 주문에 걸린 v2 pending 환불.
 // (lib이 실제로 이렇게 만드는지는 tests/admin-market-orders-contract.test.mjs가 lib을 돌려 확인한다.)
 const diagnose = (state) => {
-  const active = state.entitlements.filter((row) => row.status === 'active')
+  // admin-orders-server 와 같이: 권한 행의 source_order 에서 기한을 옮겨 적는다.
+  const withPeriod = (row) => ({ ...row, download_expires_at: row.source_order?.download_expires_at ?? null })
+  const active = state.entitlements.filter((row) => row.status === 'active').map(withPeriod)
   const orderIds = active.map((row) => row.source_order_id)
   return diagnoseMarketFileDownload({
     itemId: ITEM_ID,
@@ -100,7 +117,7 @@ const diagnose = (state) => {
     file: state.file,
     subproduct: state.subproduct,
     fileTypeExists: Boolean(state.fileType),
-    entitlements: [...active, ...state.entitlements.filter((row) => row.status !== 'active' && row.source_order_id === ORDER_ID)],
+    entitlements: [...active, ...state.entitlements.filter((row) => row.status !== 'active' && row.source_order_id === ORDER_ID).map(withPeriod)],
     pendingRefundOrderIds: state.refunds
       .filter((row) => row.target_kind === 'v2_order' && row.status === 'pending' && orderIds.includes(row.order_id))
       .map((row) => row.order_id),
@@ -123,6 +140,8 @@ test('진단: 현재 규칙이 구분하는 경우마다 사유가 맞다', () =
 const ROUTE_RESPONSE = (reason) => {
   if (reason === null) return [302, null]
   if (reason === 'member_suspended') return [303, null]
+  // 28번: 기한이 끝난 자료는 날 JSON 대신 자료 보관함으로 303 이동한다(안내 띠 — ?download=expired, 그 파일의 과목)
+  if (reason === 'download_period_expired') return [303, null]
   if (reason === 'pending_refund') return [403, 'PENDING_REFUND']
   if (reason === 'entitlement_order_missing') return [500, 'INVALID_ENTITLEMENT']
   if (reason === 'no_entitlement' || reason === 'entitlement_refunded' || reason === 'entitlement_revoked') return [403, 'FORBIDDEN']
@@ -202,7 +221,12 @@ async function runDownloadRoute(state) {
   request.nextUrl = new URL(request.url)
   const response = await route.GET(request, { params: Promise.resolve({ itemId: ITEM_ID }) })
   if (response.status === 303) {
-    assert.equal(new URL(response.headers.get('location')).pathname, '/mypage/restriction')
+    const location = new URL(response.headers.get('location'))
+    if (state.memberSuspension?.blocksDownload) {
+      assert.equal(location.pathname, '/mypage/restriction')
+    } else {
+      assert.equal(`${location.pathname}${location.search}`, '/library?subject=korean&download=expired')
+    }
   }
   return { status: response.status, code: response.status === 302 || response.status === 303 ? null : (await response.json()).error.code, events, recorded }
 }

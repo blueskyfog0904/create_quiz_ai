@@ -1,5 +1,6 @@
 import {
   CHECKOUT_CONSENT_LINK_KEYS,
+  CHECKOUT_CONSENT_MARKET_DOWNLOAD_ROLE,
   CHECKOUT_CONSENT_SPECS,
   MARKET_CART_TEXT_KEYS,
   type CheckoutConsentFormat,
@@ -24,6 +25,7 @@ export type MarketCartTextsInput = Record<MarketCartTextKey, string>
 
 // 화면에 보이는 한글 이름(관리자 화면 전용)
 export const CHECKOUT_CONSENT_ROLE_LABELS: Record<string, string> = {
+  downloadPeriod: '다운로드 기간',
   refundPeriod: '환불 기간',
   restriction: '환불 제한',
   validity: '유효기간',
@@ -76,7 +78,12 @@ export function normalizeCheckoutConsentKeysInput(kind: CheckoutConsentKind, inp
   const record = asRecord(input) ?? {}
   const summaryInput = asRecord(record.consentSummary) ?? {}
   const consentSummary: Record<string, string> = {}
-  for (const role of CHECKOUT_CONSENT_SPECS[kind].summaryRoles) {
+  // 28번: 자료의 다운로드 기간 줄은 두 일수가 있을 때만 쓰지만, 화면이 보낸 값에 있으면 버리지 않는다(버리면 저장 때 줄이 지워져 결제가 닫힌다).
+  // 두 일수가 없는데 이 줄이 있으면 저장 검사(checkCheckoutConsentKeys)가 거절한다.
+  const roles = kind === 'market'
+    ? [CHECKOUT_CONSENT_MARKET_DOWNLOAD_ROLE, ...CHECKOUT_CONSENT_SPECS[kind].summaryRoles]
+    : CHECKOUT_CONSENT_SPECS[kind].summaryRoles
+  for (const role of roles) {
     if (Object.hasOwn(summaryInput, role.role)) consentSummary[role.role] = normalizeConsentText(summaryInput[role.role])
   }
   const itemsInput = Array.isArray(record.consentItems) ? record.consentItems : []

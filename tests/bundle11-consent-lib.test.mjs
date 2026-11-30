@@ -36,8 +36,9 @@ test('5-1 시험 벡터: 충전 D=7·Y=1 원문과 지문 2e53f470…', () => {
   ].join('\n'))
   assert.ok(!text.endsWith('\n'))
   assert.equal(sha(text), '2e53f470c92dfba92ee637f86c592f5b5545b46ef37b883eb856f30c7bc56cd7')
-  // 묶음에는 1판 키가 없고 key·view 는 원문에 들지 않는다
-  assert.deepEqual(Object.keys(draft).sort(), ['consentFormat', 'consentItems', 'consentSummary', 'consentTitle', 'refundDays'])
+  // 묶음에는 1판 키가 없고 key·view 는 원문에 들지 않는다. 28번: 자료 다운로드 기간 두 일수 칸이 늘었다(충전은 늘 null).
+  assert.deepEqual(Object.keys(draft).sort(), ['consentFormat', 'consentItems', 'consentSummary', 'consentTitle', 'downloadAfterDays', 'downloadHoldDays', 'refundDays'])
+  assert.deepEqual([draft.downloadHoldDays, draft.downloadAfterDays], [null, null])
   assert.doesNotMatch(text, /product|minor|\bview\b|refundPeriod/)
 })
 
@@ -51,13 +52,18 @@ test('자료 벡터: note 줄·앞뒤 공백 요약 줄(trim 없음)·LF 로 끝
   assert.equal(sha(text), examples.cases.find((c) => c.name.startsWith('자료 벡터')).noticeSha256)
 })
 
+// 28번 9-2: 자료 요약 합계 한도를 220 → 340 으로 올렸다. 이 예시 묶음은 11번 마이그레이션(한도 220)의 SQL 리허설과 같이 쓰는 파일이라
+// 그대로 두고, 한도가 올라 받게 된 경우만 여기서 짚는다(새 한도 340·341 의 경계는 tests/bundle28-download-period-consent.test.mjs).
+const ACCEPTED_SINCE_BUNDLE28 = new Set(['자료 요약 합계 221자'])
+
 test('예시 묶음: 받음·거절·지문이 정해진 값과 같다(SQL 리허설 FX 와 같은 파일)', () => {
   assert.ok(examples.cases.length >= 40)
   for (const c of examples.cases) {
     const value = valueOf(c)
     const draft = consent.buildCheckoutConsentDraft(c.kind, value, examples.refundDays[c.kind])
-    assert.equal(draft !== null, c.ok, c.name)
-    assert.equal(consent.checkCheckoutConsentKeys(c.kind, value).length === 0, c.ok, c.name)
+    const expected = c.ok || ACCEPTED_SINCE_BUNDLE28.has(c.name)
+    assert.equal(draft !== null, expected, c.name)
+    assert.equal(consent.checkCheckoutConsentKeys(c.kind, value).length === 0, expected, c.name)
     if (c.ok) assert.equal(sha(consent.buildCheckoutConsentText(draft)), c.noticeSha256, c.name)
   }
   // 11-1 이 짚은 거절 예시가 모두 들어 있다

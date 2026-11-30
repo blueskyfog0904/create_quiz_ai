@@ -22,12 +22,22 @@ import type { MarketLibraryRow } from '@/lib/market-items-server'
 import { getMarketDownloadButtonLabels } from '@/lib/market-download-label'
 import type { WorkspaceSubject } from '@/lib/workspace-subject'
 import type { MarketItemFacetKey } from '@/lib/market-item-options'
+import type { MarketPurchaseExtraTexts } from '@/lib/market-purchase-policy'
+import { buildMarketDownloadPeriodLines, isMarketDownloadFileBlocked } from '@/lib/market-download-period-view'
+import { MarketDownloadExpiredBadge, MarketDownloadPeriodLines } from '@/components/market/market-download-period-lines'
+import { useMarketFirstDownloadConfirm } from '@/components/market/market-first-download-confirm-dialog'
 
 interface LibraryViewProps {
   rows: MarketLibraryRow[]
   subject: WorkspaceSubject
   // 받지 않은 자료 환불 확인창 문구(DB market_purchase_policy.partialRefundConfirmNotice). null 이면 부분 환불 신청을 막는다.
   partialRefundNotice: string | null
+  // 28번(계획 6-1·8-2 ⑥⑦⑭): 다운로드 기간. 주문별 날짜·'다운로드 기간 종료'는 주문에 찍힌 기한만 보고 그리고(설정과 무관),
+  // 목록 위 안내 문장과 '기간 제한 없음' 이름표는 설정에 두 일수가 있을 때만(downloadPeriodOn) 보인다. 문구는 DB 값이고 없으면 그 문장만 숨긴다.
+  downloadPeriodOn: boolean
+  downloadPeriodTexts: MarketPurchaseExtraTexts | null
+  // 기한이 끝난 뒤 받기를 눌러 이 화면으로 온 경우의 안내 띠 문구(그 경우가 아니거나 문구가 없으면 null)
+  downloadExpiredNotice: string | null
   // 17번: 필터 이름·빈 화면 안내(DB 상품 표시 설정). null 이면 이름·안내만 숨기고 필터 동작은 그대로다.
   facetLabels: Record<MarketItemFacetKey, string> | null
   emptyFilterHint: string | null
@@ -38,15 +48,17 @@ type RefundTarget = MarketLibraryRow['refundTargets'][number]
 
 // 문제(PDF)의 PDF와 문제(HWP)에 포함된 PDF는 동일 내용이므로, 전자가 있으면 후자를 숨긴다.
 // categorySlug가 null이면(매핑 실패) 숨기지 않는 방향으로만 퇴화한다(fail-safe).
-// 단, 전자가 모두 환불 심사로 막혀 있고 후자 중 받을 수 있는 것이 있으면 반대로 전자를 숨긴다(받을 수 있는 쪽을 남긴다).
+// 단, 전자가 모두 받을 수 없고(환불 심사 중·다운로드 기간 종료) 후자 중 받을 수 있는 것이 있으면 반대로 전자를 숨긴다(받을 수 있는 쪽을 남긴다).
 function dedupeQuestionPdfFiles(files: MarketLibraryRow['v2DownloadFiles']) {
   const isPdfOf = (file: MarketLibraryRow['v2DownloadFiles'][number], slug: string) => (
     file.categorySlug === slug && file.fileTypeCode.toLowerCase() === 'pdf'
   )
+  // 받을 수 없는 파일: 환불 심사 중이거나 다운로드 기간이 끝남(isMarketDownloadFileBlocked 와 같은 규칙)
+  const blocked = (file: MarketLibraryRow['v2DownloadFiles'][number]) => Boolean(file.pendingRefundBlocked || file.downloadExpired)
   const questionPdfPdfs = files.filter((file) => isPdfOf(file, 'question_pdf'))
   if (questionPdfPdfs.length === 0) return files
-  const hiddenSlug = questionPdfPdfs.every((file) => file.pendingRefundBlocked) &&
-    files.some((file) => isPdfOf(file, 'question_hwp') && !file.pendingRefundBlocked)
+  const hiddenSlug = questionPdfPdfs.every((file) => blocked(file)) &&
+    files.some((file) => isPdfOf(file, 'question_hwp') && !blocked(file))
     ? 'question_pdf'
     : 'question_hwp'
   return files.filter((file) => !isPdfOf(file, hiddenSlug))
@@ -151,8 +163,19 @@ function LibraryCover({ src }: { src?: string | null }) {
   )
 }
 
-export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, emptyFilterHint }: LibraryViewProps) {
+export function LibraryView({
+  rows,
+  subject,
+  partialRefundNotice,
+  downloadPeriodOn,
+  downloadPeriodTexts,
+  downloadExpiredNotice,
+  facetLabels,
+  emptyFilterHint,
+}: LibraryViewProps) {
   const router = useRouter()
+  // 28번(8-2 ⑭): 처음 받기 확인 창(상품 상세와 같은 부품)
+  const firstDownload = useMarketFirstDownloadConfirm(downloadPeriodTexts)
   const listQuery = useListQuery()
   const searchParams = listQuery.params
   const search = searchParams.get('q') ?? ''
@@ -429,6 +452,17 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
         </div>
       </div>
 
+      {/* 28번(8-2 ⑦): 기한이 끝난 뒤 받기를 눌러 온 경우의 안내 띠(DB 문구) */}
+      {downloadExpiredNotice ? (
+        <p role="status" className="mt-4 break-keep rounded-[var(--studio-radius-control)] bg-[var(--studio-highlight-soft)] px-4 py-3 text-sm font-medium text-[var(--studio-ink)]">
+          {downloadExpiredNotice}
+        </p>
+      ) : null}
+      {/* 28번(8-2 ⑥): 목록 위 안내 한 줄(DB 문구) — 다운로드 기간이 시행 중일 때만 */}
+      {downloadPeriodOn && downloadPeriodTexts?.libraryDownloadPeriodNotice ? (
+        <p className="mt-3 break-keep text-sm leading-6 text-[var(--studio-muted)]">{downloadPeriodTexts.libraryDownloadPeriodNotice}</p>
+      ) : null}
+
       <div
         aria-busy={isSubjectSwitching}
         className={isSubjectSwitching ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}
@@ -580,6 +614,18 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
             ].filter((entry): entry is { key: string; label: string; url: string } => entry !== null)
             // 다른 주문의 권한으로 받을 수 있는 파일은 환불 심사 중에도 열어 둔다(서버가 파일마다 판정해 준다).
             const hasBlockedDownload = visibleV2Files.some((file) => file.pendingRefundBlocked) || legacyDownloads.length > 0
+            // 28번(6-1): 받기 전·받은 뒤 날짜 줄. 파일마다 기한이 다르면(주문이 여러 개) 이른 기한부터 버튼 이름을 붙여 줄을 나눈다.
+            const periodLines = buildMarketDownloadPeriodLines(
+              visibleV2Files.map((file) => ({ ...file, label: downloadLabels.get(file.id) ?? '' })),
+              downloadPeriodTexts,
+              { showUnlimited: downloadPeriodOn }
+            )
+            // 받기 전 줄이 있으면 단순 변심 환불을 낼 수 있는 마지막 날을 함께 보인다(지금 낼 수 있는 구매 건의 가장 이른 날 — 환불 창의 표시와 같은 값).
+            const holdRefundableUntil = periodLines.some((line) => line.kind === 'hold')
+              ? row.refundTargets
+                .flatMap((target) => (target.status === 'available' && target.refundableUntil ? [target.refundableUntil] : []))
+                .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0] ?? null
+              : null
 
             return (
               <li key={row.itemId} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-4 sm:flex-nowrap sm:gap-4 sm:px-5">
@@ -603,6 +649,7 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
                       {hasBlockedDownload ? '환불 심사 중 (다운로드 제한)' : '환불 심사 중'}
                     </span>
                   )}
+                  {visibleV2Files.some((file) => file.downloadExpired) && <MarketDownloadExpiredBadge />}
                   {availableRefundTargets.length > 0 && (
                     <button
                       type="button"
@@ -613,7 +660,7 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
                     </button>
                   )}
                   {visibleV2Files.map((file) =>
-                    file.pendingRefundBlocked ? (
+                    isMarketDownloadFileBlocked(file) ? (
                       <span key={file.id} className={`${downloadButtonClassName} cursor-not-allowed opacity-50`}>
                         <FileTypeDocIcon code={file.fileTypeCode} />
                         {downloadLabels.get(file.id) ?? ''}
@@ -622,7 +669,11 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
                       <a
                         key={file.id}
                         href={file.downloadUrl}
-                        onClick={scheduleDownloadRefresh}
+                        // 처음 받는 주문이면(기간이 있는 주문) 확인 창을 먼저 띄운다. 그 밖에는 지금처럼 바로 받는다.
+                        onClick={(event) => {
+                          if (firstDownload.confirmIfFirst(event, file, { href: file.downloadUrl, label: downloadLabels.get(file.id) ?? '' })) return
+                          scheduleDownloadRefresh()
+                        }}
                         aria-label={`${downloadLabels.get(file.id) ?? ''} 다운로드`}
                         className={downloadButtonClassName}
                       >
@@ -650,6 +701,14 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
                       </a>
                     )
                   )}
+                  {periodLines.length > 0 ? (
+                    <div className="w-full sm:text-right">
+                      <MarketDownloadPeriodLines lines={periodLines} />
+                      {holdRefundableUntil ? (
+                        <p className="mt-0.5 text-xs leading-5 text-[var(--studio-muted)]">환불 신청 {formatMarketRefundLastDay(holdRefundableUntil)}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </li>
             )
@@ -818,6 +877,8 @@ export function LibraryView({ rows, subject, partialRefundNotice, facetLabels, e
           </Dialog>
         )
       })()}
+
+      {firstDownload.dialog}
     </div>
   )
 }

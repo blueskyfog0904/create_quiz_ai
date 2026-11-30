@@ -10,6 +10,11 @@ const PURE_MODULES = {
   '@/lib/market-refund-rules': () => load('src/lib/market-refund-rules.ts'),
   // 17번 상품 목록·표시 설정 규칙(종류·상한·검사 — 의존 없음)
   '@/lib/market-item-options': () => load('src/lib/market-item-options.ts'),
+  // 28번 다운로드 기간: 기한 판정·날짜 표시(순수), 권한 고르기(상품 상세·보관함·route·진단이 같이 쓰는 함수 — 옛 구매 조회만 가짜로 둔다),
+  // 개발 전용 미리보기(시험에서는 스위치가 꺼져 있어 늘 null).
+  '@/lib/market-download-period': () => load('src/lib/market-download-period.ts'),
+  '@/lib/market-purchase': () => load('src/lib/market-purchase.ts', { '@/lib/market-items-server': {} }),
+  '@/lib/checkout-consent-preview': () => load('src/lib/checkout-consent-preview.ts'),
 }
 
 export function load(path, mocks = {}, errors = []) {

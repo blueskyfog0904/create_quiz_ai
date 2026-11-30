@@ -93,6 +93,8 @@ const SAMPLE_VALUES: Record<MemberNotificationPlaceholder, string | number> = {
   '{수량}': 1000,
   '{내용}': '이벤트 참여 보상',
   '{사유}': '환불 기간이 지난 요청입니다',
+  '{기한}': '12월 8일(한국 시간)',
+  '{건수}': 2,
 }
 const SAMPLE_MARKET_REFUND = { requested_refund_credits: 4500, approved_refund_credits: 4000, allocated_items: [{ reissued: 1500 }] }
 
@@ -167,6 +169,7 @@ function TextsEditor({ texts, piiAllowed }: { texts: MemberNotificationTexts; pi
     const out: string[] = []
     for (const kind of MEMBER_NOTIFICATION_KIND_KEYS) {
       const item = draft.kinds[kind]
+      if (!item) continue
       out.push(item.title, item.message ?? '', ...Object.values(item.categoryLabels ?? {}))
     }
     out.push(...Object.values(draft.marketRefundMessage), draft.broadcast.memberLabel, draft.broadcast.notAdvertisingStatement, draft.broadcast.redactedText)
@@ -174,7 +177,7 @@ function TextsEditor({ texts, piiAllowed }: { texts: MemberNotificationTexts; pi
   }, [draft])
   const piiHits = useMemo(() => piiOf(allTexts, piiAllowed), [allTexts, piiAllowed])
   const changedKinds = MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => JSON.stringify(draft.kinds[kind]) !== JSON.stringify(texts.kinds[kind]))
-  const disabledKinds = MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !draft.kinds[kind].enabled)
+  const disabledKinds = MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => draft.kinds[kind]?.enabled === false)
   const marketChanged = JSON.stringify(draft.marketRefundMessage) !== JSON.stringify(texts.marketRefundMessage)
   const broadcastChanged = JSON.stringify(draft.broadcast) !== JSON.stringify(texts.broadcast)
   const statementChanged = draft.broadcast.notAdvertisingStatement.trim() !== texts.broadcast.notAdvertisingStatement.trim()
@@ -216,6 +219,8 @@ function TextsEditor({ texts, piiAllowed }: { texts: MemberNotificationTexts; pi
       {MEMBER_NOTIFICATION_KIND_KEYS.map((kind) => {
         const spec = MEMBER_NOTIFICATION_KINDS[kind]
         const item = draft.kinds[kind]
+        // 값에 없는 종류(시행 전의 다운로드 기한 알림)는 나오지 않는다 — 시행 스크립트가 넣은 뒤에 고칠 수 있다
+        if (!item) return null
         const rendered = renderMemberNotification(kind, draft, { values: SAMPLE_VALUES, categoryKey: 'event', marketRefund: SAMPLE_MARKET_REFUND })
         const id = `member-notification-${kind}`
         return (

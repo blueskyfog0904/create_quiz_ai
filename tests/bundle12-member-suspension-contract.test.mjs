@@ -215,10 +215,13 @@ test('탈퇴 트리거(4-4): withdrawn_at NULL→값, DELETE 만, RAISE 없음 �
   assert.match(fnBlock(migration, 'redact_member_admin_note'), /COALESCE\(NULLIF\(btrim\(s\.value #>> '\{texts,redactionMask\}'\), ''\), '\[가림 처리됨\]'\)/)
 })
 
-test('권한 함수(4-5): 목록 = ADMIN_PERMISSION_KEYS, md5(prosrc) 상수가 본문과 같음, 되돌리기는 20261118120000 본문 그대로', () => {
+test('권한 함수(4-5): 목록 = 12번까지의 ADMIN_PERMISSION_KEYS, md5(prosrc) 상수가 본문과 같음, 되돌리기는 20261118120000 본문 그대로', () => {
   const body = prosrc(migration, 'replace_admin_permission_grants')
   const list = body.match(/= ANY \(ARRAY\[([\s\S]*?)\]::text\[\]\)/)[1]
-  assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort(), [...permissions.ADMIN_PERMISSION_KEYS].sort())
+  // 12번 정의의 목록은 12번까지의 권한이다. 그 뒤 28번(20261228100000)이 purchase.periods.manage 를 더해 이 함수를 다시 정의했다
+  // (가장 최근 정의 = 코드 목록인지는 tests/admin-permission-grants-contract.test.mjs 가 본다).
+  assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort(),
+    permissions.ADMIN_PERMISSION_KEYS.filter((key) => key !== 'purchase.periods.manage').sort())
   assert.equal(md5(body), 'd6cd294fb5cb60c7e17356c895bf259b')
   assert.ok(migration.includes("IS DISTINCT FROM 'd6cd294fb5cb60c7e17356c895bf259b'"))
   assert.ok(down.includes("IS DISTINCT FROM 'd6cd294fb5cb60c7e17356c895bf259b'"))
@@ -387,7 +390,8 @@ const ROUTE_TABLE = {
     'api/pricing-plans/route.ts GET', 'api/support/categories/route.ts GET',
   ],
   // 회원 경로가 아님(서버 작업)
-  server: ['api/cron/market/cleanup-auto-upload-drafts/route.ts POST', 'api/internal/payments/reconcile/route.ts POST'],
+  server: ['api/cron/market/cleanup-auto-upload-drafts/route.ts POST', 'api/cron/market/download-reminders/route.ts POST',
+    'api/internal/payments/reconcile/route.ts POST'],
 }
 
 const APP_ROOT = new URL('../src/app/', import.meta.url).pathname

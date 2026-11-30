@@ -12,6 +12,7 @@ import {
   CHECKOUT_CONSENT_SPECS,
   CHECKOUT_CONSENT_SUMMARY_LINE_MAX,
   CHECKOUT_CONSENT_TITLE_MAX,
+  getCheckoutConsentSpec,
   type CheckoutConsentKind,
   type CheckoutConsentProblem,
   type CheckoutConsentRawItem,
@@ -57,6 +58,7 @@ export function CheckoutConsentEditor({
   disabled = false,
   inFingerprint,
   idPrefix,
+  policyValue,
 }: {
   kind: CheckoutConsentKind
   value: CheckoutConsentKeysInput
@@ -66,8 +68,11 @@ export function CheckoutConsentEditor({
   // 지문(동의 원문)에 들어가는지 — 들어가면 힌트를 보인다
   inFingerprint: boolean
   idPrefix: string
+  // 28번 9-2: 정책 값(자료). 다운로드 기간 두 일수가 있으면 다운로드 기간 줄(맨 앞)과 두 자리표시가 사양에 더해진다.
+  // 주지 않거나 두 일수가 틀리면 기본 사양으로 그린다(틀린 값은 저장 검사가 따로 알린다).
+  policyValue?: unknown
 }) {
-  const spec = CHECKOUT_CONSENT_SPECS[kind]
+  const spec = getCheckoutConsentSpec(kind, policyValue) ?? CHECKOUT_CONSENT_SPECS[kind]
   const targetLabels = CHECKOUT_CONSENT_TARGET_LABELS[kind]
   const placeholders = spec.placeholders.join(' · ')
   const summaryTotal = Object.values(value.consentSummary).reduce((total, line) => total + charLength(line), 0)

@@ -7,8 +7,9 @@
 // [2] 파일   — 같은 함수의 market_subproduct_files 조회(is_active = true, deleted_at is null) → 404
 // [3] 구성   — 같은 함수: 구성 없음·비활성·삭제, 파일 유형 없음 → 404
 // [4] 권한   — 회원이 그 상품에 가진 사용 가능 권한 중 파일을 덮는 것이 없으면 403
-// [5] 선택   — 덮는 권한 중 주문 정보가 있고 그 주문이 환불 심사 중이 아닌 것을 정해진 순서로 고른다. 없으면
-//              환불 심사 중인 것이 있을 때 403(PENDING_REFUND), 아니면 500(INVALID_ENTITLEMENT)
+// [5] 선택   — 덮는 권한 중 주문 정보가 있고 그 주문이 환불 심사 중이 아니며 다운로드 기한이 남은 것을 정해진 순서로 고른다. 없으면
+//              환불 심사 중인 것이 있을 때 403(PENDING_REFUND), 기한이 지난 것이 있을 때 자료 보관함으로 303(DOWNLOAD_PERIOD_EXPIRED — 28번),
+//              아니면 500(INVALID_ENTITLEMENT)
 // [4]·[5]의 권한 범위·순서·선택은 route와 같은 함수(market-purchase.ts)를 쓴다. [1]~[3]은 route 쪽 조회에 섞여 있어 여기에 옮겨 적었고,
 // 전체가 route와 같은 결과를 내는지는 tests/market-download-diagnosis.test.mjs 가 실제 route를 돌려 대조한다.
 // 이 뒤의 서명 URL 발급 실패(저장소에 파일이 없는 경우 등)는 DB 값으로 알 수 없어 진단하지 않는다.
@@ -16,6 +17,7 @@
 import type { MARKET_DOWNLOAD_BLOCK_REASON_LABELS } from '@/lib/admin-orders'
 import {
   findMarketSubproductFileV2Entitlement,
+  getMarketSubproductFileDownloadBlock,
   isMarketSubproductFileCoveredByV2Entitlement,
   listMarketSubproductFileV2Entitlements,
 } from '@/lib/market-purchase'
@@ -46,9 +48,13 @@ export interface MarketDownloadDiagnosisInput {
     file_id: string | null
     status: string
     source_order_id: string | null
+    // 28번: 출처 주문의 다운로드 기한(주문 열 download_expires_at). 없으면 기한 없는 주문.
+    download_expires_at?: string | null
   }>
   // 심사 중(pending)인 환불 요청이 있는 주문 id
   pendingRefundOrderIds: string[]
+  // 28번: 기한 판정 기준 시각. 넘기지 않으면 지금.
+  now?: Date
   // 12번: 그 회원의 활성 정지(member_active_suspension). 넘기지 않으면(또는 null) 정지 없음으로 본다.
   memberSuspension?: { blocksDownload: boolean } | null
 }
@@ -92,10 +98,11 @@ export function diagnoseMarketFileDownload(input: MarketDownloadDiagnosisInput):
   }
 
   // [5]
-  const entitlement = findMarketSubproductFileV2Entitlement(target, covering, input.pendingRefundOrderIds)
+  const entitlement = findMarketSubproductFileV2Entitlement(target, covering, input.pendingRefundOrderIds, input.now)
   if (!entitlement) {
-    const pendingRefund = covering.some((candidate) => candidate.source_order_id && input.pendingRefundOrderIds.includes(candidate.source_order_id))
-    return blocked(pendingRefund ? 'pending_refund' : 'entitlement_order_missing')
+    // route 와 같은 함수로 이유를 가른다: 환불 심사 중 → 다운로드 기간 종료 → 주문 정보 없음.
+    const block = getMarketSubproductFileDownloadBlock(target, covering, input.pendingRefundOrderIds, input.now)
+    return blocked(block === 'pending_refund' ? 'pending_refund' : block === 'period_expired' ? 'download_period_expired' : 'entitlement_order_missing')
   }
 
   return { downloadable: true, reason: null, entitlementOrderId: entitlement.source_order_id ?? null }

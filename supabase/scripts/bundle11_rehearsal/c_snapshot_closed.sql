@@ -97,6 +97,11 @@ DECLARE
     ARRAY['public.build_market_cart_texts(jsonb)', '604251e0a0b5f85b58aaeccb0c593d05'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
   ];
+  -- 28번 묶음(20261228100000)이 다시 정의한 두 동의 함수는 28번 값도 받는다(계획 docs/plan-bundle28-download-period.md 9-3). '서명 md5' 꼴.
+  c_functions_b28 constant text[] := ARRAY[
+    'public.record_purchase_notice_ack(uuid,uuid,text,text) b6d100f31176c311894f67e9723bb5ae',
+    'public.build_checkout_consent_v2(text,jsonb,integer) 39a609ab44586188b0e186c5550b8e0d'
+  ];
   v_actor uuid;
   v_market jsonb;
   v_point jsonb;
@@ -146,7 +151,9 @@ BEGIN
   END IF;
   -- 네 함수가 11번 값, 작업 기록 함수가 그대로(계획 5-5·5-6)
   FOR i IN 1 .. array_length(c_functions, 1) LOOP
-    IF to_regprocedure(c_functions[i][1]) IS NULL OR md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2] THEN
+    IF to_regprocedure(c_functions[i][1]) IS NULL
+       OR (md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2]
+           AND NOT ((c_functions[i][1] || ' ' || md5(pg_get_functiondef(to_regprocedure(c_functions[i][1])))) = ANY (c_functions_b28))) THEN
       RAISE EXCEPTION '%: % is not the expected definition', c_tag, c_functions[i][1];
     END IF;
   END LOOP;
@@ -227,6 +234,11 @@ DECLARE
     ARRAY['public.build_market_cart_texts(jsonb)', '604251e0a0b5f85b58aaeccb0c593d05'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
   ];
+  -- 28번 묶음(20261228100000)이 다시 정의한 두 동의 함수는 28번 값도 받는다(계획 docs/plan-bundle28-download-period.md 9-3). '서명 md5' 꼴.
+  c_functions_b28 constant text[] := ARRAY[
+    'public.record_purchase_notice_ack(uuid,uuid,text,text) b6d100f31176c311894f67e9723bb5ae',
+    'public.build_checkout_consent_v2(text,jsonb,integer) 39a609ab44586188b0e186c5550b8e0d'
+  ];
   v_actor uuid;
   v_market jsonb;
   v_point jsonb;
@@ -240,7 +252,9 @@ BEGIN
   END IF;
   -- 네 함수가 11번 값, 작업 기록 함수가 그대로(계획 5-5·5-6)
   FOR i IN 1 .. array_length(c_functions, 1) LOOP
-    IF to_regprocedure(c_functions[i][1]) IS NULL OR md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2] THEN
+    IF to_regprocedure(c_functions[i][1]) IS NULL
+       OR (md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2]
+           AND NOT ((c_functions[i][1] || ' ' || md5(pg_get_functiondef(to_regprocedure(c_functions[i][1])))) = ANY (c_functions_b28))) THEN
       RAISE EXCEPTION '%: % is not the expected definition', c_tag, c_functions[i][1];
     END IF;
   END LOOP;
@@ -315,6 +329,11 @@ DECLARE
     ARRAY['public.build_market_cart_texts(jsonb)', '604251e0a0b5f85b58aaeccb0c593d05'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
   ];
+  -- 28번 묶음(20261228100000)이 다시 정의한 두 동의 함수는 28번 값도 받는다(계획 docs/plan-bundle28-download-period.md 9-3). '서명 md5' 꼴.
+  c_functions_b28 constant text[] := ARRAY[
+    'public.record_purchase_notice_ack(uuid,uuid,text,text) b6d100f31176c311894f67e9723bb5ae',
+    'public.build_checkout_consent_v2(text,jsonb,integer) 39a609ab44586188b0e186c5550b8e0d'
+  ];
   v_actor uuid;
   v_market jsonb;
   v_point jsonb;
@@ -328,7 +347,9 @@ BEGIN
   END IF;
   -- 네 함수가 11번 값, 작업 기록 함수가 그대로(계획 5-5·5-6)
   FOR i IN 1 .. array_length(c_functions, 1) LOOP
-    IF to_regprocedure(c_functions[i][1]) IS NULL OR md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2] THEN
+    IF to_regprocedure(c_functions[i][1]) IS NULL
+       OR (md5(pg_get_functiondef(to_regprocedure(c_functions[i][1]))) <> c_functions[i][2]
+           AND NOT ((c_functions[i][1] || ' ' || md5(pg_get_functiondef(to_regprocedure(c_functions[i][1])))) = ANY (c_functions_b28))) THEN
       RAISE EXCEPTION '%: % is not the expected definition', c_tag, c_functions[i][1];
     END IF;
   END LOOP;
@@ -430,6 +451,8 @@ SELECT pg_temp.ctx_set('src_down', $rh_src_down$-- 11번 묶음 되돌리기(sup
 -- 순서(10절 되돌리기): ① 되돌림 스크립트(판 1) → ② 장바구니·충전이 1판인지 확인 → ③ 11번 커밋만 revert 배포 → ④ 이 파일(③ 뒤에만).
 --   새 코드인 채 이 파일을 돌리면 자료는 4인자 함수가 없어, 충전은 consentFormat 키가 없어 503 으로 닫힌다(막히는 쪽).
 --   10번을 되돌려야 하면 이 파일을 먼저 돌린다(10번 _down_b 는 충전 함수가 10번 값일 때만 돈다).
+--   28번(supabase/migrations/20261228100000_market_download_period.sql)이 적용돼 있으면 28번 down 이 먼저다. 28번이 두 자료 함수를 다시 정의해
+--   아래 사전 검사(11번 값)에서 멈춘다 — 멈추는 것이 맞으므로 이 파일은 28번 값을 받게 고치지 않는다(계획 docs/plan-bundle28-download-period.md 9-3).
 -- 사전 검사: 네 함수가 11번 값일 때만 진행한다. 이 파일은 이력 행을 지우지 않는다. 다시 적용하려면 같은 거래에서 schema_migrations 의
 --   '20261216100000' 행을 지운 뒤 마이그레이션과 이력 INSERT 를 넣는다(15번 down 머리말과 같은 방법 — 이력이 남은 채 db push 하면 건너뛴다).
 -- 잠금: 함수만 바꾼다(표 잠금 없음). 그래도 실회원이 적은 새벽에 돌린다.

@@ -74,7 +74,9 @@ test('첫 값은 옛 코드 글 그대로(빈 사유 대체 문구 없음), 마�
   assert.match(texts.broadcast.notAdvertisingStatement, /새 자료 출시·이벤트·할인·쿠폰·가격 안내가 아니며, 그런 글이나 판매·충전 화면으로 연결하지 않습니다\.$/)
   // 마이그레이션 검사 함수의 목록 = 코드 규칙
   const problem = fnBody('member_notification_texts_problem')
-  assert.deepEqual(sqlArrayItems(problem.match(/v_kinds text\[\] := ARRAY\[([\s\S]*?)\];/)[1]), [...rules.MEMBER_NOTIFICATION_KIND_KEYS])
+  // 28번이 끝에 더한 두 종류(값에 없어도 되는 종류)는 28번 알림 마이그레이션의 재정의가 가진다 — tests/bundle28-download-reminder.test.mjs 가 전체 목록을 대조한다
+  assert.deepEqual(sqlArrayItems(problem.match(/v_kinds text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),
+    rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !rules.MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS.includes(kind)))
   assert.deepEqual(sqlArrayItems(problem.match(/v_locked text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),
     rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !rules.MEMBER_NOTIFICATION_KINDS[kind].canDisable))
   assert.deepEqual(sqlArrayItems(problem.match(/v_title_only text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),

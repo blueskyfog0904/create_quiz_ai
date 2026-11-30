@@ -1,0 +1,339 @@
+{
+  "note": "28번 묶음(구매 자료 다운로드 기간) 결제 동의 2판 예시. TS(checkout-consent.ts)와 SQL(build_checkout_consent_v2)이 같은 값을 내야 한다. rawNumbers 는 그 키에 넣을 JSON 글자 그대로다.",
+  "refundDays": 7,
+  "base": {
+    "consentFormat": 2,
+    "refundDays": 7,
+    "downloadHoldDays": 30,
+    "downloadAfterDays": 7,
+    "consentTitle": "주문 내용·구매 조건 확인 및 동의",
+    "consentSummary": {
+      "downloadPeriod": "자료는 구매일 다음 날부터 {자료보관기간}일째 되는 날까지 받을 수 있어요. 하나라도 받으면 같은 주문의 받지 않은 자료까지 처음 받은 날 다음 날부터 {자료다운로드기간}일째 되는 날까지만 받을 수 있어요.",
+      "refundPeriod": "받지 않은 자료는 구매일 다음 날부터 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있어요.",
+      "restriction": "받은 자료는 환불되지 않아요.",
+      "note": "하자가 있으면 환불돼요."
+    },
+    "confirmNotice": "구매한 자료는 구매일 다음 날부터 {자료보관기간}일째 되는 날까지 처음 받을 수 있고, 하나라도 받으면 처음 받은 날의 다음 날부터 {자료다운로드기간}일째 되는 날까지 다시 받을 수 있습니다.\n받지 않은 자료는 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있습니다.",
+    "usageScopeNotice": "이용 범위 본문",
+    "downloadPeriodNotice": "보관 {자료보관기간}일째, 받은 뒤 {자료다운로드기간}일째 본문",
+    "consentItems": [
+      {
+        "key": "downloadPeriod",
+        "label": "자료 다운로드 기간",
+        "view": "text",
+        "textKeys": [
+          "downloadPeriodNotice"
+        ]
+      },
+      {
+        "key": "purchaseNotice",
+        "label": "자료 환불 안내",
+        "view": "text",
+        "textKeys": [
+          "confirmNotice"
+        ]
+      },
+      {
+        "key": "usageScope",
+        "label": "자료 이용 범위",
+        "view": "text",
+        "textKeys": [
+          "usageScopeNotice"
+        ]
+      },
+      {
+        "key": "refundPolicy",
+        "label": "취소·환불정책",
+        "view": "link",
+        "link": "refundPolicy"
+      },
+      {
+        "key": "terms",
+        "label": "서비스 이용약관",
+        "view": "link",
+        "link": "serviceTerms"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "기준(시험용 값 보관 30·받은 뒤 7·환불 7 — 두 자리표시를 가려내려고 서로 다른 값을 쓴다. 시행 값이 아니다)",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {},
+      "ok": true,
+      "noticeSha256": "516de7d208efc87a8ef881dc4ec861aba2ec96429d6694a6346e410e0174d9ac"
+    },
+    {
+      "name": "세 숫자가 모두 7(4판 시행 값 — 보관 7·받은 뒤 7·환불 7)",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "7",
+        "downloadAfterDays": "7"
+      },
+      "ok": true,
+      "noticeSha256": "27d107f2f6efd1951d2db4561c683de02115b1608f607d77802921d994336328"
+    },
+    {
+      "name": "두 일수 60·14(지문이 달라진다)",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "60",
+        "downloadAfterDays": "14"
+      },
+      "ok": true,
+      "noticeSha256": "abbb6317ce6a2cf02bf69d238c36ed5a21dad2f9f65a6123a66be77432aa93dc"
+    },
+    {
+      "name": "7.0 은 7 로 채운다(보관 30.0·받은 뒤 7.0 — 기준과 같은 지문)",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "30.0",
+        "downloadAfterDays": "7.0"
+      },
+      "ok": true,
+      "noticeSha256": "516de7d208efc87a8ef881dc4ec861aba2ec96429d6694a6346e410e0174d9ac"
+    },
+    {
+      "name": "경계 1·3650",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "3650",
+        "downloadAfterDays": "1"
+      },
+      "ok": true,
+      "noticeSha256": "4a8ca24569237635bcd632fae0b4824b45cdbab9847ca155ae0147654b717227"
+    },
+    {
+      "name": "글자 \"7\"",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadAfterDays": "\"7\""
+      },
+      "ok": false
+    },
+    {
+      "name": "7.5",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadAfterDays": "7.5"
+      },
+      "ok": false
+    },
+    {
+      "name": "0",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "0"
+      },
+      "ok": false
+    },
+    {
+      "name": "3651",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "3651"
+      },
+      "ok": false
+    },
+    {
+      "name": "null",
+      "patch": {},
+      "remove": [],
+      "rawNumbers": {
+        "downloadHoldDays": "null"
+      },
+      "ok": false
+    },
+    {
+      "name": "보관 일수만 있음",
+      "patch": {},
+      "remove": [
+        "downloadAfterDays"
+      ],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "받은 뒤 일수만 있음",
+      "patch": {},
+      "remove": [
+        "downloadHoldDays"
+      ],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "두 일수가 있는데 다운로드 기간 줄 없음",
+      "patch": {
+        "consentSummary": {
+          "refundPeriod": "받지 않은 자료는 구매일 다음 날부터 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있어요.",
+          "restriction": "받은 자료는 환불되지 않아요.",
+          "note": "하자가 있으면 환불돼요."
+        }
+      },
+      "remove": [],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "다운로드 기간 줄에 보관 자리표시 없음",
+      "patch": {
+        "consentSummary": {
+          "downloadPeriod": "하나라도 받으면 {자료다운로드기간}째 되는 날까지만 받을 수 있어요.",
+          "refundPeriod": "받지 않은 자료는 구매일 다음 날부터 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있어요.",
+          "restriction": "받은 자료는 환불되지 않아요.",
+          "note": "하자가 있으면 환불돼요."
+        }
+      },
+      "remove": [],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "다운로드 기간 줄에 받은 뒤 자리표시 없음",
+      "patch": {
+        "consentSummary": {
+          "downloadPeriod": "자료는 {자료보관기간}째 되는 날까지 받을 수 있어요.",
+          "refundPeriod": "받지 않은 자료는 구매일 다음 날부터 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있어요.",
+          "restriction": "받은 자료는 환불되지 않아요.",
+          "note": "하자가 있으면 환불돼요."
+        }
+      },
+      "remove": [],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "두 일수가 없는데 다운로드 기간 줄 있음",
+      "patch": {
+        "confirmNotice": "환불 {자료환불기간}",
+        "downloadPeriodNotice": "다운로드 본문"
+      },
+      "remove": [
+        "downloadHoldDays",
+        "downloadAfterDays"
+      ],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "두 일수가 없는데 항목이 가리킨 본문에 새 자리표시",
+      "patch": {
+        "consentSummary": {
+          "refundPeriod": "받지 않은 자료는 구매일 다음 날부터 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있어요.",
+          "restriction": "받은 자료는 환불되지 않아요.",
+          "note": "하자가 있으면 환불돼요."
+        }
+      },
+      "remove": [
+        "downloadHoldDays",
+        "downloadAfterDays"
+      ],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "두 일수 없음·새 자리표시 없음(28번 전과 같은 규칙)",
+      "patch": {
+        "consentSummary": {
+          "refundPeriod": "받지 않은 자료는 구매일 다음 날부터 {자료환불기간}일째 되는 날까지 환불을 신청할 수 있어요.",
+          "restriction": "받은 자료는 환불되지 않아요.",
+          "note": "하자가 있으면 환불돼요."
+        },
+        "confirmNotice": "환불 {자료환불기간}",
+        "downloadPeriodNotice": "다운로드 본문"
+      },
+      "remove": [
+        "downloadHoldDays",
+        "downloadAfterDays"
+      ],
+      "rawNumbers": {},
+      "ok": true,
+      "noticeSha256": "9567bcc94d70369bc854aa449764423069f958d87996d71fa471b94b6d2e5138"
+    },
+    {
+      "name": "요약 합계 340자",
+      "patch": {
+        "consentSummary": {
+          "downloadPeriod": "{자료보관기간}{자료다운로드기간}가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+          "refundPeriod": "{자료환불기간}가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+          "restriction": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+        }
+      },
+      "remove": [],
+      "rawNumbers": {},
+      "ok": true,
+      "noticeSha256": "9c096f9c4dde656cdfa67323141e56ed9f12ec0bff31a27ae4ffcb4262bc9455"
+    },
+    {
+      "name": "요약 합계 341자",
+      "patch": {
+        "consentSummary": {
+          "downloadPeriod": "{자료보관기간}{자료다운로드기간}가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+          "refundPeriod": "{자료환불기간}가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+          "restriction": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+        }
+      },
+      "remove": [],
+      "rawNumbers": {},
+      "ok": false
+    },
+    {
+      "name": "제목·항목 이름에도 채운다",
+      "patch": {
+        "consentTitle": "{자료보관기간}·{자료다운로드기간} 확인",
+        "consentItems": [
+          {
+            "key": "downloadPeriod",
+            "label": "{자료보관기간}·{자료다운로드기간}",
+            "view": "text",
+            "textKeys": [
+              "downloadPeriodNotice"
+            ]
+          },
+          {
+            "key": "purchaseNotice",
+            "label": "자료 환불 안내",
+            "view": "text",
+            "textKeys": [
+              "confirmNotice"
+            ]
+          },
+          {
+            "key": "usageScope",
+            "label": "자료 이용 범위",
+            "view": "text",
+            "textKeys": [
+              "usageScopeNotice"
+            ]
+          },
+          {
+            "key": "refundPolicy",
+            "label": "취소·환불정책",
+            "view": "link",
+            "link": "refundPolicy"
+          },
+          {
+            "key": "terms",
+            "label": "서비스 이용약관",
+            "view": "link",
+            "link": "serviceTerms"
+          }
+        ]
+      },
+      "remove": [],
+      "rawNumbers": {},
+      "ok": true,
+      "noticeSha256": "97758b1e3be58dbfd632e796c006e039f4a01ceec8dbd4b74ce3840b41dd1421"
+    }
+  ]
+}

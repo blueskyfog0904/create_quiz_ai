@@ -69,6 +69,9 @@ export interface MarketRefundTargetSnapshot {
   refundCredits: number
   // 8번: 이미 승인된 환불의 명목 누계(일부 환불된 주문은 전체 환불 대상이 아니다)
   refundCommittedCredits: number
+  // 28번 7-2: 그 주문에 고정된 환불 기간(일). 주문 열 market_purchase_orders.refund_period_days — 구매 때 동의한 값이다.
+  // 없으면(null: 옛 구매 표의 구매, 값이 빈 주문) 지금 설정 값으로 센다.
+  refundPeriodDays: number | null
   creditConsumptions: CreditConsumptionSnapshot[]
 }
 
@@ -178,6 +181,7 @@ async function loadRefundTarget(input: MarketRefundRequestInput) {
       status: data.status,
       refundCredits: data.price_credits,
       refundCommittedCredits: 0,
+      refundPeriodDays: null,
       creditConsumptions: parseCreditConsumptions(data.credit_consumptions),
     }
   }
@@ -207,6 +211,7 @@ async function loadRefundTarget(input: MarketRefundRequestInput) {
     status: data.status,
     refundCredits: data.charged_credits,
     refundCommittedCredits: data.refund_committed_credits ?? 0,
+    refundPeriodDays: data.refund_period_days ?? null,
     creditConsumptions: parseCreditConsumptions(data.credit_consumptions),
   }
 }
@@ -349,6 +354,7 @@ export function buildRefundTargetSnapshotFromPurchase(
     status: purchase.status,
     refundCredits: purchase.price_credits,
     refundCommittedCredits: 0,
+    refundPeriodDays: null,
     creditConsumptions: parseCreditConsumptions(purchase.credit_consumptions),
   }
 }
@@ -366,6 +372,7 @@ export function buildRefundTargetSnapshotFromOrder(
     status: order.status,
     refundCredits: order.charged_credits,
     refundCommittedCredits: order.refund_committed_credits ?? 0,
+    refundPeriodDays: order.refund_period_days ?? null,
     creditConsumptions: parseCreditConsumptions(order.credit_consumptions),
   }
 }
@@ -383,7 +390,10 @@ export async function getMarketRefundEligibility(
       ? options.preloaded.latestRequestStatus ?? undefined
       : await getLatestRequestStatus(input.targetKind, input.targetId)
   const refundPolicy = options.refundPolicy
-  const refundDeadline = refundPolicy ? marketRefundDeadline(target.purchasedAt, refundPolicy.refundDays) : null
+  // 28번 7-2: 환불 기간은 그 주문에 고정된 값으로 센다(구매 때 동의한 기간). 값이 없으면 지금 설정 값.
+  // 설정을 읽지 못했으면 지금처럼 판정하지 않는다('기간 지남' 사유 글이 설정에 있다).
+  const refundDays = refundPolicy ? target.refundPeriodDays ?? refundPolicy.refundDays : null
+  const refundDeadline = refundDays !== null ? marketRefundDeadline(target.purchasedAt, refundDays) : null
   let status: MarketRefundEligibility['status'] = 'available'
   let reason: string | null = null
   let blockingUpgradeOrderIds: string[] = []
@@ -400,12 +410,12 @@ export async function getMarketRefundEligibility(
   } else if (downloadCount > 0) {
     status = 'blocked'
     reason = '다운로드 이력이 있는 상품은 환불할 수 없습니다.'
-  } else if (!refundPolicy || !refundDeadline) {
+  } else if (!refundPolicy || refundDays === null || !refundDeadline) {
     status = 'unavailable'
     reason = '지금은 환불 가능 여부를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.'
-  } else if (!isWithinMarketRefundPeriod(target.purchasedAt, refundPolicy.refundDays, options.judgeAt ?? new Date())) {
+  } else if (!isWithinMarketRefundPeriod(target.purchasedAt, refundDays, options.judgeAt ?? new Date())) {
     status = 'blocked'
-    reason = fillMarketRefundDays(refundPolicy.refundExpiredReason, refundPolicy.refundDays)
+    reason = fillMarketRefundDays(refundPolicy.refundExpiredReason, refundDays)
   } else if ((blockingUpgradeOrderIds = await upgradeBlockingOrderIds(input.targetKind, input.targetId, target.userId, target.itemId, options.allowPendingUpgradeRefund)).length > 0) {
     status = 'blocked'
     reason = '이 PDF로 문제(HWP)를 차액 구매했습니다. 차액 구매(HWP) 주문을 먼저(또는 함께) 환불 신청하면 이 주문도 환불할 수 있습니다.'
@@ -1024,6 +1034,10 @@ export interface MarketOrderRefundContext {
     createdAt: string
   }
   composition: Array<{ subproductId: string; title: string; slug: string; listPriceCredits: number; downloaded: boolean; refunded: boolean }>
+  // 28번 15절 1: 구성 자료 가운데 그 회원이 다른 주문으로도 가진 자료와 그 주문의 다운로드 기한(일부 환불 뒤 남는 자료가 그 주문에 기대게 된다).
+  // 화면은 '환불하지 않고 남기는 구성' 가운데 expired 또는 endsEarlier 인 것이 있으면 경고와 그 주문의 [기한 다시 열기]로 가는 길을 보인다.
+  // 읽지 못했으면 null(경고 없이 진행 — 승인을 막지 않는다).
+  otherOrderCoverage: MarketBundleOtherOrderCoverage[] | null
   downloadCount: number
   hasPendingRequest: boolean
   // 10번: 탈퇴 회원 주문이면 문의(제목·본문)를 읽지 않고 tickets 는 비운다. 화면은 예외 환불 대신 현금 정산 기록으로 바뀐다.
@@ -1060,6 +1074,12 @@ export async function getMarketOrderRefundContext(orderId: string): Promise<Mark
   if (orderError) throw new Error(orderError.message)
   if (!order) return null
   const memberWithdrawn = await isMemberWithdrawn(supabase, order.user_id)
+  let otherOrderCoverage: MarketBundleOtherOrderCoverage[] | null = null
+  try {
+    otherOrderCoverage = await listMarketBundleOtherOrderCoverage(orderId)
+  } catch (error) {
+    console.error('[market-refunds] 다른 주문의 다운로드 기한을 읽지 못했습니다.', { message: error instanceof Error ? error.message : String(error) })
+  }
 
   const [itemResult, componentResult, downloadResult, requestResult, ticketResult] = await Promise.all([
     supabase.from('market_items').select('title').eq('id', order.item_id).maybeSingle(),
@@ -1123,6 +1143,7 @@ export async function getMarketOrderRefundContext(orderId: string): Promise<Mark
       downloaded: downloadedSlugs.has(row.category_slug),
       refunded: refundedIds.has(row.subproduct_id),
     })),
+    otherOrderCoverage,
     downloadCount: (downloadResult.data ?? []).length,
     hasPendingRequest: (requestResult.data ?? []).some((row) => row.status === 'pending'),
     memberWithdrawn,
@@ -1222,4 +1243,99 @@ export async function getMarketRefundOwnerContext(requestId: string) {
     })
     .filter((source) => source.remainingConsumed > 0)
   return { requestId, requestedCredits: request.requested_refund_credits, sources }
+}
+
+// ── 28번 15절 1(1단계 대응): 패키지 일부 환불 뒤 남는 자료가 다른 주문의 권한에 기대는 경우 ──────────────────────────────
+// 권리 다시 만들기 함수(market_rebuild_order_entitlements)는 남길 자료에 그 회원의 사용 가능한 권한이 이미 있으면(개별 구매 주문 등)
+// 패키지 주문의 권한을 새로 만들지 않는다. 그래서 그 다른 주문의 다운로드 기한이 이미 끝났거나 패키지 주문보다 먼저 끝나면
+// 환불 뒤 남긴 자료를 받지 못한다. 관리자 승인 화면이 이 값을 읽어 경고하고 그 주문의 [기한 다시 열기]로 잇는다.
+// 읽기 조회뿐이다 — 승인을 막지 않고, 환불 함수·권리 다시 만들기 함수는 고치지 않는다.
+export interface MarketBundleOtherOrderCoverage {
+  // 패키지의 구성 자료(같은 분류의 교체본을 다른 주문으로 가진 경우도 이 구성 자료로 적는다)
+  subproductId: string
+  title: string
+  // 그 자료의 사용 가능한 권한이 걸려 있는 다른 주문
+  otherOrderId: string
+  // 그 주문의 다운로드 기한(기한 없는 주문이면 null — 경고 대상 아님)
+  otherOrderExpiresAt: string | null
+  // 그 주문의 기한이 이미 끝남
+  expired: boolean
+  // 아직 남았지만 이 패키지 주문의 기한보다 먼저 끝남(패키지 주문에 기한이 없을 때 포함)
+  endsEarlier: boolean
+}
+
+export async function listMarketBundleOtherOrderCoverage(orderId: string, now: Date = new Date()): Promise<MarketBundleOtherOrderCoverage[]> {
+  const supabase = createAdminClient()
+  const { data: order, error: orderError } = await supabase
+    .from('market_purchase_orders')
+    .select('id, user_id, item_id, purchase_type, download_expires_at')
+    .eq('id', orderId)
+    .maybeSingle()
+  if (orderError) throw new Error(orderError.message)
+  if (!order || order.purchase_type !== 'bundle') return []
+
+  const [componentResult, entitlementResult] = await Promise.all([
+    supabase.from('market_bundle_line_components').select('subproduct_id, category_slug').eq('order_id', orderId),
+    supabase
+      .from('market_entitlements')
+      .select('subproduct_id, source_order_id, source_order:market_purchase_orders!market_entitlements_order_workspace_fkey(download_expires_at)')
+      .eq('user_id', order.user_id)
+      .eq('item_id', order.item_id)
+      .eq('scope', 'subproduct')
+      .eq('status', 'active')
+      .neq('source_order_id', orderId),
+  ])
+  if (componentResult.error) throw new Error(componentResult.error.message)
+  if (entitlementResult.error) throw new Error(entitlementResult.error.message)
+  const components = componentResult.data ?? []
+  const others = (entitlementResult.data ?? []).filter((row) => row.subproduct_id && row.source_order_id)
+  if (components.length === 0 || others.length === 0) return []
+
+  const subproductIds = Array.from(new Set([...components.map((row) => row.subproduct_id), ...others.map((row) => row.subproduct_id as string)]))
+  const { data: subproducts, error: subproductError } = await supabase
+    .from('market_item_subproducts').select('id, title, market_subproduct_categories(name, slug)').in('id', subproductIds)
+  if (subproductError) throw new Error(subproductError.message)
+  const subproductRows = (subproducts ?? []) as Array<{ id: string; title: string | null; market_subproduct_categories: { name: string; slug: string } | null }>
+  const slugById = new Map(subproductRows.map((row) => [row.id, row.market_subproduct_categories?.slug ?? null]))
+  const titleById = new Map(subproductRows.map((row) => [row.id, row.market_subproduct_categories?.name ?? row.title ?? '자료']))
+
+  const orderExpiresMs = order.download_expires_at ? new Date(order.download_expires_at).getTime() : null
+  const coverage: MarketBundleOtherOrderCoverage[] = []
+  for (const component of components) {
+    // 같은 자료이거나 같은 분류의 자료(구성 자료가 내려간 뒤의 교체본)를 다른 주문으로 가진 경우
+    const other = others.find((row) => row.subproduct_id === component.subproduct_id)
+      ?? others.find((row) => slugById.get(row.subproduct_id as string) === component.category_slug)
+    if (!other) continue
+    const otherExpiresAt = other.source_order?.download_expires_at ?? null
+    const otherExpiresMs = otherExpiresAt ? new Date(otherExpiresAt).getTime() : null
+    const expired = otherExpiresMs !== null && otherExpiresMs <= now.getTime()
+    coverage.push({
+      subproductId: component.subproduct_id,
+      title: titleById.get(component.subproduct_id) ?? component.category_slug,
+      otherOrderId: other.source_order_id as string,
+      otherOrderExpiresAt: otherExpiresAt,
+      expired,
+      endsEarlier: !expired && otherExpiresMs !== null && (orderExpiresMs === null || otherExpiresMs < orderExpiresMs),
+    })
+  }
+  return coverage
+}
+
+// 일부 환불 요청(부분·대상 지정 예외)의 승인 화면용: 이번에 환불하지 않고 남기는 구성 가운데 경고가 필요한 것만.
+// refundSubproductIds 는 이번 요청의 환불 대상이고, 이미 환불된 구성은 남는 자료가 아니므로 뺀다.
+export async function listMarketRefundRemainingDownloadWarnings(input: {
+  orderId: string
+  refundSubproductIds: string[]
+  now?: Date
+}): Promise<MarketBundleOtherOrderCoverage[]> {
+  const coverage = await listMarketBundleOtherOrderCoverage(input.orderId, input.now)
+  if (coverage.length === 0) return []
+  const { data: approved, error } = await createAdminClient()
+    .from('market_refund_requests')
+    .select('refund_subproduct_ids')
+    .eq('order_id', input.orderId)
+    .eq('status', 'approved')
+  if (error) throw new Error(error.message)
+  const leaving = new Set([...input.refundSubproductIds, ...(approved ?? []).flatMap((row) => row.refund_subproduct_ids ?? [])])
+  return coverage.filter((row) => !leaving.has(row.subproductId) && (row.expired || row.endsEarlier))
 }

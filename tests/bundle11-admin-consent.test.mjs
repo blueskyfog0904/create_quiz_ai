@@ -81,7 +81,7 @@ test('작업 기록: 지문에 들지 않는 바뀐 키(장바구니 문구 포�
     assert.match(action, /\.\.\.\(format === 2 && !current\.linksVisible \? \{ notice_sha256_unavailable: 'link_document' \} : \{\}\)/)
   }
   assert.match(marketAction, /const changedTexts = Object\.fromEntries\(Object\.entries\(changes\)\.filter\(\(\[key\]\) => !\(fingerprintBefore\.has\(key\) && fingerprintAfter\.has\(key\)\)\)\)/)
-  assert.match(marketAction, /const allKeys = \[\.\.\.MARKET_PURCHASE_POLICY_TEXT_KEYS, \.\.\.CHECKOUT_CONSENT_KEY_NAMES, \.\.\.MARKET_CART_TEXT_KEYS, \.\.\.MARKET_CART_INSUFFICIENT_KEYS\]/)
+  assert.match(marketAction, /const allKeys = \[\.\.\.MARKET_PURCHASE_POLICY_TEXT_KEYS, \.\.\.CHECKOUT_CONSENT_KEY_NAMES, \.\.\.MARKET_CART_TEXT_KEYS, \.\.\.MARKET_CART_INSUFFICIENT_KEYS, \.\.\.MARKET_PURCHASE_EXTRA_TEXT_KEYS\]/)
   assert.match(marketAction, /action: 'market_purchase_policy_update'/)
   assert.match(chargeAction, /action: 'point_charge_policy_update'/)
 })

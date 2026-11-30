@@ -8,6 +8,8 @@ import {
   type MarketRefundRequestStatus,
 } from '@/lib/market-refunds'
 import { buildPendingMarketRefundScopes, isPendingRefundBlockingFile } from '@/lib/market-refund-rules'
+import { describeMarketSubproductFileDownload } from '@/lib/market-purchase'
+import { readDownloadPeriodPreviewOrders, type DownloadPeriodPreviewOrder } from '@/lib/checkout-consent-preview'
 import { DEFAULT_WORKSPACE_SUBJECT, type WorkspaceSubject } from '@/lib/workspace-subject'
 import {
   MARKET_IMAGES_BUCKET,
@@ -33,6 +35,12 @@ export type MarketSubproductFile = Tables<'market_subproduct_files'> & WithWorks
 export type MarketItemBundleOption = Tables<'market_item_bundle_options'> & WithWorkspaceSubject
 export type MarketPurchaseOrder = Tables<'market_purchase_orders'> & WithWorkspaceSubject
 export type MarketEntitlement = Tables<'market_entitlements'> & WithWorkspaceSubject
+// 28번(계획 5절): 출처 주문의 다운로드 기한·처음 받은 시각·받은 뒤 일수를 함께 실은 권한(주문 열을 그대로 옮긴 값. 기한이 없으면 null).
+export type MarketEntitlementWithDownloadPeriod = MarketEntitlement & {
+  download_expires_at: string | null
+  download_first_at: string | null
+  download_after_days: number | null
+}
 export type MarketRefundRequest = Tables<'market_refund_requests'> & WithWorkspaceSubject
 
 type MarketItemInsert = TablesInsert<'market_items'> & WithOptionalWorkspaceSubject
@@ -191,6 +199,29 @@ export interface MarketSubproductDownloadFile {
   downloadUrl: string
   // 이 파일을 받을 수 있는 권한의 주문이 모두 환불 심사 중이라 지금은 받을 수 없다(자료 보관함·상품 상세에서 채운다).
   pendingRefundBlocked?: boolean
+  // 28번(계획 5절 #3·#4): 다운로드 기간. 판정은 다운로드 route 와 같은 함수(market-purchase.ts)로 한다(자료 보관함·상품 상세에서 채운다).
+  // 받기가 붙을 주문의 기한(기한 없는 주문이면 null). 받을 수 있는 권한이 없으면 덮는 권한 중 가장 늦은 기한.
+  downloadExpiresAt?: string | null
+  // 받기가 붙을 주문이 이미 처음 받은 주문인지. false 이고 downloadAfterDays 가 숫자면 처음 받기 확인 창 대상이다.
+  downloadStarted?: boolean
+  // 덮는 권한이 모두 기한이 지나 받을 수 없다(환불 심사 중인 주문이 이 파일을 막고 있으면 pendingRefundBlocked 가 먼저다).
+  downloadExpired?: boolean
+  // 받기가 붙을 주문에 고정된 받은 뒤 일수(기간 없는 주문이면 null) — '지금 받으면 N월 N일까지' 계산용
+  downloadAfterDays?: number | null
+}
+
+// 28번 12-3: 개발 전용 미리보기 파일이 있으면 그 주문의 기한을 화면용 값에만 덮는다(상품 상세·자료 보관함 목록 함수 두 곳에서만 부른다).
+function applyDownloadPeriodPreview<T extends { source_order_id: string | null; download_expires_at: string | null; download_first_at: string | null; download_after_days: number | null }>(
+  entitlements: T[],
+  previewOrders: Map<string, DownloadPeriodPreviewOrder> | null
+): T[] {
+  if (!previewOrders) return entitlements
+  return entitlements.map((entitlement) => {
+    const preview = entitlement.source_order_id ? previewOrders.get(entitlement.source_order_id) : undefined
+    return preview
+      ? { ...entitlement, download_expires_at: preview.downloadExpiresAt, download_first_at: preview.downloadFirstAt, download_after_days: preview.downloadAfterDays }
+      : entitlement
+  })
 }
 
 function normalizeWorkspaceSubject(value?: string | null): WorkspaceSubject {
@@ -1557,12 +1588,13 @@ export async function listMarketV2EntitlementsForItem(
   userId: string,
   itemId: string,
   workspaceSubject?: WorkspaceSubject
-): Promise<MarketEntitlement[]> {
+): Promise<MarketEntitlementWithDownloadPeriod[]> {
   const supabase = getAdminSupabase()
+  // 28번: 출처 주문의 다운로드 기한을 함께 읽는다(캐시 없이 주문 행에서 — 다운로드 route·상품 상세가 같은 값으로 판정한다).
   const query = applyWorkspaceSubjectFilter(
     supabase
       .from('market_entitlements')
-      .select('id, workspace_subject, user_id, item_id, scope, subproduct_id, file_id, legacy_asset_kind, source_order_id, source_purchase_id, status, created_at, updated_at')
+      .select('id, workspace_subject, user_id, item_id, scope, subproduct_id, file_id, legacy_asset_kind, source_order_id, source_purchase_id, status, created_at, updated_at, source_order:market_purchase_orders!market_entitlements_order_workspace_fkey(download_expires_at, download_first_at, download_after_days)')
       .eq('user_id', userId)
       .eq('item_id', itemId)
       .eq('status', 'active'),
@@ -1575,7 +1607,12 @@ export async function listMarketV2EntitlementsForItem(
     throw new Error(error.message)
   }
 
-  return withWorkspaceSubjects(data)
+  return withWorkspaceSubjects(data).map(({ source_order: sourceOrder, ...entitlement }) => ({
+    ...entitlement,
+    download_expires_at: sourceOrder?.download_expires_at ?? null,
+    download_first_at: sourceOrder?.download_first_at ?? null,
+    download_after_days: sourceOrder?.download_after_days ?? null,
+  }))
 }
 
 export async function getActiveMarketSubproductFileForDownload(
@@ -1668,10 +1705,12 @@ export async function listMarketSubproductDownloadFilesForUser(
 ): Promise<MarketSubproductDownloadFile[]> {
   const supabase = getAdminSupabase()
   // 1단계: 소유권과 상품(과목)을 함께 읽는다. 소유권이 없으면 여기서 끝난다.
-  const [entitlements, item] = await Promise.all([
+  const [storedEntitlements, item, previewOrders] = await Promise.all([
     listMarketV2EntitlementsForItem(userId, itemId, workspaceSubject),
     getMarketItemById(itemId, workspaceSubject),
+    readDownloadPeriodPreviewOrders(),
   ])
+  const entitlements = applyDownloadPeriodPreview(storedEntitlements, previewOrders)
   if (entitlements.length === 0) {
     return []
   }
@@ -1771,17 +1810,17 @@ export async function listMarketSubproductDownloadFilesForUser(
     .map((file) => {
       const fileType = fileTypeMap.get(file.file_type_id)
       const categoryId = subproductCategoryIdMap.get(file.subproduct_id)
-      // 다운로드 route(findMarketSubproductFileV2Entitlement)와 같은 규칙: 파일을 덮는 권한 중
-      // 주문 정보가 있고 그 주문이 환불 심사 중이 아닌 것이 하나라도 있으면 받을 수 있다.
+      // 다운로드 route 와 같은 함수(market-purchase.ts)로 판정한다: 파일을 덮는 권한 중 주문 정보가 있고
+      // 그 주문이 이 파일을 막는 환불 심사 중이 아니며 다운로드 기한이 남은 것이 있으면 받을 수 있다(28번 5절).
       const fileSlug = (categoryId ? categorySlugMap.get(categoryId) : null) ?? null
-      const downloadable = entitlements.some((entitlement) => (
-        coversFile(entitlement, file) &&
-        Boolean(entitlement.source_order_id) &&
-        !isPendingRefundBlockingFile(pendingScopes.get(entitlement.source_order_id as string), {
+      const downloadView = describeMarketSubproductFileDownload(
+        { itemId: file.item_id, subproductId: file.subproduct_id, fileId: file.id },
+        entitlements,
+        sourceOrderIds.filter((orderId) => isPendingRefundBlockingFile(pendingScopes.get(orderId), {
           subproductId: file.subproduct_id,
           categorySlug: fileSlug,
-        })
-      ))
+        }))
+      )
       return {
         id: file.id,
         itemId: file.item_id,
@@ -1792,7 +1831,7 @@ export async function listMarketSubproductDownloadFilesForUser(
         fileTypeLabel: fileType?.label ?? '파일',
         originalFileName: file.original_file_name,
         downloadUrl: `/api/market/items/${file.item_id}/download?fileId=${file.id}`,
-        pendingRefundBlocked: !downloadable,
+        ...downloadView,
       }
     })
 
@@ -2589,29 +2628,43 @@ export async function listMarketLibraryRowsForUser(
       return categoryId ? categorySlugByCategoryId.get(categoryId) ?? null : null
     }
   )
+  // 28번: 권한에 출처 주문의 다운로드 기한을 싣는다(주문 행을 이미 읽었으므로 따로 조회하지 않는다). 개발 전용 미리보기는 여기 한 곳에서만 덮는다.
+  const v2OrderRows: MarketPurchaseOrder[] = withWorkspaceSubjects(v2OrdersResult.data)
+  const v2OrderById = new Map(v2OrderRows.map((order) => [order.id, order]))
+  const previewOrders = await readDownloadPeriodPreviewOrders()
+  const periodEntitlementsByItem = new Map<string, MarketEntitlementWithDownloadPeriod[]>()
+  for (const [itemId, itemEntitlements] of groupedEntitlements) {
+    periodEntitlementsByItem.set(itemId, applyDownloadPeriodPreview(itemEntitlements.map((entitlement) => {
+      const order = entitlement.source_order_id ? v2OrderById.get(entitlement.source_order_id) : undefined
+      return {
+        ...entitlement,
+        download_expires_at: order?.download_expires_at ?? null,
+        download_first_at: order?.download_first_at ?? null,
+        download_after_days: order?.download_after_days ?? null,
+      }
+    }), previewOrders))
+  }
   for (const file of withWorkspaceSubjects(subproductFilesResult.data)) {
     if (!file.is_active) continue
-    const itemEntitlements = groupedEntitlements.get(file.item_id) ?? []
+    const itemEntitlements = periodEntitlementsByItem.get(file.item_id) ?? []
     const covered = itemEntitlements.some((entitlement) => (
       entitlement.scope === 'item' ||
       (entitlement.scope === 'subproduct' && entitlement.subproduct_id === file.subproduct_id) ||
       (entitlement.scope === 'file' && entitlement.file_id === file.id)
     ))
     if (!covered) continue
-    // 다운로드 route(findMarketSubproductFileV2Entitlement)와 같은 규칙: 파일을 덮는 권한 중
-    // 주문 정보가 있고 그 주문이 환불 심사 중이 아닌 것이 하나라도 있으면 받을 수 있다.
+    // 다운로드 route 와 같은 함수(market-purchase.ts)로 판정한다: 파일을 덮는 권한 중 주문 정보가 있고
+    // 그 주문이 이 파일을 막는 환불 심사 중이 아니며 다운로드 기한이 남은 것이 있으면 받을 수 있다(28번 5절).
     const fileCategoryId = categoryIdBySubproductId.get(file.subproduct_id)
     const fileSlug = (fileCategoryId ? categorySlugByCategoryId.get(fileCategoryId) : null) ?? null
-    const downloadable = itemEntitlements.some((entitlement) => (
-      (entitlement.scope === 'item' ||
-        (entitlement.scope === 'subproduct' && entitlement.subproduct_id === file.subproduct_id) ||
-        (entitlement.scope === 'file' && entitlement.file_id === file.id)) &&
-      Boolean(entitlement.source_order_id) &&
-      !isPendingRefundBlockingFile(pendingV2Scopes.get(entitlement.source_order_id as string), {
+    const downloadView = describeMarketSubproductFileDownload(
+      { itemId: file.item_id, subproductId: file.subproduct_id, fileId: file.id },
+      itemEntitlements,
+      Array.from(pendingV2Scopes.keys()).filter((orderId) => isPendingRefundBlockingFile(pendingV2Scopes.get(orderId), {
         subproductId: file.subproduct_id,
         categorySlug: fileSlug,
-      })
-    ))
+      }))
+    )
     const fileType = fileTypeMap.get(file.file_type_id)
     const current = v2DownloadFileMap.get(file.item_id) ?? []
     current.push({
@@ -2624,7 +2677,7 @@ export async function listMarketLibraryRowsForUser(
       fileTypeLabel: fileType?.label ?? '파일',
       originalFileName: file.original_file_name,
       downloadUrl: `/api/market/items/${file.item_id}/download?fileId=${file.id}`,
-      pendingRefundBlocked: !downloadable,
+      ...downloadView,
     })
     v2DownloadFileMap.set(file.item_id, current)
   }
@@ -2636,8 +2689,6 @@ export async function listMarketLibraryRowsForUser(
   for (const [itemId, itemFiles] of v2DownloadFileMap) {
     v2DownloadFileMap.set(itemId, sortDownloadFilesByCategoryOrder(itemFiles, categoryBySubproductId))
   }
-
-  const v2OrderRows: MarketPurchaseOrder[] = withWorkspaceSubjects(v2OrdersResult.data)
 
   const groupedOrders = new Map<string, MarketPurchaseOrder[]>()
   for (const order of v2OrderRows) {

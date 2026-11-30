@@ -15,6 +15,7 @@ export function CartLinePreview({ items }: { items: MarketCartItem[] }) {
       locked={false}
       conflictLineIds={new Set()}
       previousCredits={{}}
+      alreadyOwnedNotice={null}
       onToggle={noop}
       onToggleAll={noop}
       onRemove={noop}
