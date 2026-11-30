@@ -50,7 +50,7 @@ interface Draft {
 // 입력 검사에서 틀린 칸별 안내(validateNoticePopupInput 이 돌려주는 칸 이름)
 const INPUT_PROBLEM_LABELS: Record<string, string> = {
   title: '제목은 한 줄, 1~60자로 적어 주세요.',
-  body: '본문은 1~1200자로 적어 주세요.',
+  body: `본문은 1~${NOTICE_POPUP_BODY_MAX}자로 적어 주세요.`,
   linkUrl: '링크는 / 로 시작하는 사이트 안 주소만 쓸 수 있습니다(// 로 시작하거나 공백이 있으면 안 됨, 200자 이하).',
   linkLabel: '링크가 있으면 링크 이름을 1~20자로 적어 주세요.',
   date: '노출 시작·끝 시각을 다시 확인해 주세요.',

@@ -5,6 +5,7 @@ import '../src/components/features/passages/node-test-register.mjs'
 
 // 등록 훅이 켜진 뒤에 불러야 '@/' 경로를 찾는다(정적 import 는 훅보다 먼저 풀린다).
 const {
+  NOTICE_POPUP_BODY_MAX,
   POLICY_UPCOMING_PATH,
   closedStorageKey,
   getNoticeRecordProblems,
@@ -210,15 +211,29 @@ test('좋은 기록 판정: 링크는 글자까지 같아야 하고, 깨는 조�
 })
 
 // ── 4-2 입력 검사(DB 와 같은 예시 묶음) ─────────────────────────────────────────────────────────
+// 28번(계획 10-5): 본문 한도를 1200 → 2000 으로 올렸다. 이 예시 묶음은 15번 마이그레이션(한도 1200)의 SQL 리허설과 같이 쓰는 파일이라
+// 그대로 두고, 한도가 올라 받게 된 경우만 여기서 짚는다(새 한도의 경계는 바로 아래 시험, DB 쪽은 28번 리허설 p_popup_limit.sql).
+const ACCEPTED_SINCE_BUNDLE28 = new Set(['본문 1201자'])
+
 test('입력 검사: tests/fixtures/bundle15-notice-input-examples.json 전부', () => {
   const examples = JSON.parse(read('tests/fixtures/bundle15-notice-input-examples.json'))
   const now = Date.parse(examples.now)
+  for (const name of ACCEPTED_SINCE_BUNDLE28) assert.ok(examples.cases.some((example) => example.name === name && example.ok === false), name)
   for (const example of examples.cases) {
     const input = { ...examples.base, ...example.patch }
     if (example.repeatTitle) input.title = '가'.repeat(example.repeatTitle)
     if (example.repeatBody) input.body = '가'.repeat(example.repeatBody)
-    assert.equal(validateNoticePopupInput(input, now) === null, example.ok, example.name)
+    assert.equal(validateNoticePopupInput(input, now) === null, example.ok || ACCEPTED_SINCE_BUNDLE28.has(example.name), example.name)
   }
+})
+
+test('입력 검사: 본문 한도는 코드 상수 한 곳이고 DB 함수의 새 한도와 같다(28번 10-5)', () => {
+  const examples = JSON.parse(read('tests/fixtures/bundle15-notice-input-examples.json'))
+  const now = Date.parse(examples.now)
+  const dbLimit = Number(read('supabase/migrations/20261224100000_site_notice_popup_body_limit.sql').match(/char_length\(v_body\) NOT BETWEEN 1 AND (\d+)/)[1])
+  assert.equal(NOTICE_POPUP_BODY_MAX, dbLimit)
+  assert.equal(validateNoticePopupInput({ ...examples.base, body: '가'.repeat(NOTICE_POPUP_BODY_MAX) }, now), null)
+  assert.equal(validateNoticePopupInput({ ...examples.base, body: '가'.repeat(NOTICE_POPUP_BODY_MAX + 1) }, now), 'body')
 })
 
 test('관리자 카드 시각: datetime-local 은 한국 시각으로 읽고 +09:00 으로 보낸다', () => {
@@ -417,6 +432,9 @@ test('관리자 미리보기: 링크를 눌러도 이동하지 않고(입력 보
   const admin = read('src/app/(admin)/admin/footer/notice-popup-admin.tsx')
   assert.match(admin, /onLinkClick=\{\(event\) => \{\n {10}event\.preventDefault\(\)/)
   assert.match(admin, /toast\.error\(INPUT_PROBLEM_LABELS\[invalidField\]/)
-  for (const field of ['title', 'body', 'linkUrl', 'linkLabel', 'date', 'endsAt']) assert.match(admin, new RegExp(`\\n  ${field}: '`), field)
+  for (const field of ['title', 'linkUrl', 'linkLabel', 'date', 'endsAt']) assert.match(admin, new RegExp(`\\n  ${field}: '`), field)
+  // 28번(계획 10-5): 본문 한도 안내는 숫자를 글자로 박지 않고 코드 상수로 채운다(한도를 올릴 때 틀린 숫자가 남지 않게)
+  assert.ok(admin.includes('\n  body: `본문은 1~${NOTICE_POPUP_BODY_MAX}자로 적어 주세요.`,'))
+  assert.doesNotMatch(admin, /1~1200자/)
   assert.match(admin, /UPCOMING_STATUS_LABELS\[upcoming\.status\]/)
 })

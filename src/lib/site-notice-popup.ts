@@ -12,7 +12,9 @@ export const POLICY_UPCOMING_PATH = '/terms/upcoming'
 export const POLICY_UPCOMING_LOCKED_CODE = 'POLICY_UPCOMING_LOCKED'
 
 export const NOTICE_POPUP_TITLE_MAX = 60
-export const NOTICE_POPUP_BODY_MAX = 1200
+// 28번(계획 docs/plan-bundle28-download-period.md 10-5, Q27 추천안): 1200 → 2000. DB 함수 save_site_notice_popup 의 본문 한도
+// (supabase/migrations/20261224100000_site_notice_popup_body_limit.sql)와 같은 값이어야 한다. DB 가 아직 옛 한도면 긴 본문 저장은 DB 가 거절한다.
+export const NOTICE_POPUP_BODY_MAX = 2000
 export const NOTICE_POPUP_LINK_MAX = 200
 export const NOTICE_POPUP_LINK_LABEL_MAX = 20
 
