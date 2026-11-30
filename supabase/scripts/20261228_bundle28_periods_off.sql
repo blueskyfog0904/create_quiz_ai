@@ -165,7 +165,7 @@ DECLARE
   c_functions constant text[][] := ARRAY[
     ARRAY['public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'],
     ARRAY['public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'],
-    ARRAY['public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'],
+    ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
   ];
   v_actor uuid;
@@ -227,7 +227,7 @@ BEGIN
     RAISE EXCEPTION 'VERIFY: member_notification_texts (the two kinds must be gone, nothing else may change)';
   END IF;
   -- 끈 뒤에는 고를 것이 없다
-  IF EXISTS (SELECT 1 FROM public.market_download_reminder_candidates(c_kind_keys, 1)) THEN
+  IF EXISTS (SELECT 1 FROM public.market_download_reminder_candidates(c_kind_keys, 1, '{}')) THEN
     RAISE EXCEPTION 'VERIFY: reminder candidates must be empty after off';
   END IF;
   IF (SELECT count(*) FROM public.admin_audit_log WHERE action = 'member_notification_texts_update' AND details ->> 'bundle' = 'bundle28_reminder_off'

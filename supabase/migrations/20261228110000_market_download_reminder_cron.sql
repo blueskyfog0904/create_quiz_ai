@@ -22,7 +22,7 @@ BEGIN
     RAISE EXCEPTION 'MARKET_DOWNLOAD_REMINDER_CRON: vault secrets are missing';
   END IF;
   -- route 가 부르는 DB 함수가 먼저 있어야 한다
-  IF to_regprocedure('public.market_download_reminder_candidates(text[],integer)') IS NULL
+  IF to_regprocedure('public.market_download_reminder_candidates(text[],integer,uuid[])') IS NULL
      OR to_regprocedure('public.claim_market_download_reminders(uuid[],text,timestamp with time zone)') IS NULL
      OR to_regprocedure('public.release_market_download_reminders(uuid[],timestamp with time zone)') IS NULL THEN
     RAISE EXCEPTION 'MARKET_DOWNLOAD_REMINDER_CRON: apply 20261228101000_market_download_reminder.sql first';

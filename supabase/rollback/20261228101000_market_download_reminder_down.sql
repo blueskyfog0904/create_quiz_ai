@@ -1,5 +1,5 @@
 -- 28번 묶음(기한 하루 전 알림) 되돌리기: supabase/migrations/20261228101000_market_download_reminder.sql 의 함수만 걷어 낸다(계획 docs/plan-bundle28-download-period.md 12-1·12-5).
--- 하는 일: 새 함수 5개를 지우고, 알림 문구 구조 검사 member_notification_texts_problem 을 16번 정의(2026-11-30 운영 값)로 되돌린다.
+-- 하는 일: 새 함수 4개를 지우고, 알림 문구 구조 검사 member_notification_texts_problem 을 16번 정의(2026-11-30 운영 값)로 되돌린다.
 -- 남기는 것: 열 download_reminded_expires_at 과 이미 적힌 값(주문 표의 다른 28번 열과 같다 — 증빙이고 해가 없다).
 -- 순서(바꾸면 안 된다): ① 끄기 스크립트(알림 설정 행과 알림 글 두 종류를 지운다) → ② 예약 실행 되돌리기(20261228110000 down)
 --   → ③ 코드를 28번 전으로 되돌리고 운영에 나간 것을 확인 → ④ 이 파일. 28번 본 마이그레이션의 down 과는 어느 쪽이 먼저여도 된다(서로 부르지 않는다).
@@ -40,11 +40,10 @@ BEGIN
 END;
 $down_precheck_market_download_reminder$;
 
--- 1. 새 함수 5개 ---------------------------------------------------------------------------------------------------
+-- 1. 새 함수 4개 ---------------------------------------------------------------------------------------------------
 DROP FUNCTION IF EXISTS public.release_market_download_reminders(uuid[], timestamptz);
 DROP FUNCTION IF EXISTS public.claim_market_download_reminders(uuid[], text, timestamptz);
-DROP FUNCTION IF EXISTS public.market_download_reminder_candidates(text[], integer);
-DROP FUNCTION IF EXISTS public.market_download_order_has_unreceived(uuid);
+DROP FUNCTION IF EXISTS public.market_download_reminder_candidates(text[], integer, uuid[]);
 DROP FUNCTION IF EXISTS public.market_download_reminder_days_before();
 
 -- 2. 알림 문구 구조 검사를 16번 정의로(서명 그대로 — 실행 권한은 그대로 남는다) ---------------------------------------------
@@ -171,8 +170,8 @@ BEGIN
      OR has_function_privilege('authenticated', 'public.member_notification_texts_problem(jsonb)', 'EXECUTE') THEN
     RAISE EXCEPTION 'DOWN VERIFY: member_notification_texts_problem must stay internal';
   END IF;
-  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()', 'public.market_download_order_has_unreceived(uuid)',
-                              'public.market_download_reminder_candidates(text[],integer)',
+  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()',
+                              'public.market_download_reminder_candidates(text[],integer,uuid[])',
                               'public.claim_market_download_reminders(uuid[],text,timestamp with time zone)',
                               'public.release_market_download_reminders(uuid[],timestamp with time zone)'] LOOP
     IF to_regprocedure(v_fn) IS NOT NULL THEN

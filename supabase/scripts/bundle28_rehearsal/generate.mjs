@@ -1065,21 +1065,22 @@ ROLLBACK;
 
 // ── E: 기한 하루 전 알림(계획 11절) — 알림 틀(20261228101000)·예약 실행(20261228110000)·시행/끄기 스크립트의 알림 블록 ──────────────
 // A~D 와 따로 도는 파일이다(28번 본 마이그레이션 위에 알림 틀을 적용한다). 알림 글·며칠 전 값은 스크립트 원본의 것을 그대로 쓴다.
-// 이 생성기가 다루지 못하는 줄: 전체 패키지의 구성 기록이 있는 '받은 뒤' 판정(구성 − 받은 자료 − 환불된 자료 — 가짜 구성 행을 만들지 않는다. 구성 기록이 없는
-//   패키지는 '판정할 수 없으면 보낸다'로 본다), 두 실행이 동시에 잡는 경우(한 거래로는 재현할 수 없다 — 순서대로 두 번으로 본다), route 의 실제 호출.
+// 이 생성기가 다루지 못하는 줄: 받은 뒤 주문에 '아직 받지 않은 파일'이 남았는가(DB 가 아니라 예약 실행 route 가 자료 보관함과 같은 TS 규칙으로 판정한다 —
+//   tests/bundle28-download-reminder.test.mjs 의 경우 표. 여기서는 고르기 함수가 받은 뒤 주문을 그대로 고르고 넘겨받은 주문을 빼는지만 본다),
+//   두 실행이 동시에 잡는 경우(한 거래로는 재현할 수 없다 — 순서대로 두 번으로 본다), route 의 실제 호출.
 export function reminderPinnedFunctions() {
   const migration = read(SOURCES.reminderMigration)
   const verify = migration.slice(migration.indexOf('DO $verify_market_download_reminder$'))
   const start = verify.indexOf('  v_md5 text[][] := ARRAY[')
   const pinned = [...verify.slice(start, verify.indexOf('  ];', start)).matchAll(/ARRAY\['([^']+)', '([0-9a-f]{32})'\]/g)].map((m) => [m[1], m[2]])
-  if (pinned.length !== 6) throw new Error(`reminder pinned functions: ${pinned.length}`)
+  if (pinned.length !== 5) throw new Error(`reminder pinned functions: ${pinned.length}`)
   return pinned
 }
 const REMINDER_PINNED = reminderPinnedFunctions()
 const REMINDER_KINDS = "ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring']"
-// 서비스 키 역할로 고르기 함수를 불러 가짜 주문만 추린다(운영에 기한이 찍힌 실제 주문이 있어도 판정이 흔들리지 않게)
-const candidatesOf = (kinds, limit, ids) => `(SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(${kinds}, ${limit}) c WHERE c.order_id = ANY (${ids}))`
+// 서비스 키 역할로 고르기 함수를 불러 가짜 주문만 추린다(운영에 기한이 찍힌 실제 주문이 있어도 판정이 흔들리지 않게). skip 은 route 가 넘기는 '다 받은 주문'
+const candidatesOf = (kinds, limit, ids, skip = "'{}'::uuid[]") => `(SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
+        FROM public.market_download_reminder_candidates(${kinds}, ${limit}, ${skip}) c WHERE c.order_id = ANY (${ids}))`
 
 const REMINDER_SETUP = `
 -- ===== 알림 리허설용: 가짜 권리(살아 있는 권리)에 쓸 파일 3개 — 시험 계정이 그 파일의 파일 단위 권리를 이미 가졌으면 멈춘다 =====
@@ -1127,7 +1128,7 @@ const E0 = isolatedCase('rh_e0', 'E0', `
     v_log := v_log || pg_temp.ensure(EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'market_purchase_orders'
         AND column_name = 'download_reminded_expires_at' AND is_nullable = 'YES' AND column_default IS NULL), 'E0', '새 열 download_reminded_expires_at(NULL 허용·기본값 없음)');
     v_log := v_log || pg_temp.ensure(NOT EXISTS (SELECT 1 FROM (VALUES
-        ${valuesList(REMINDER_PINNED)}) x(sig, md5) WHERE pg_temp.md5_of(x.sig) <> x.md5), 'E0', '새 함수 5개·다시 정의한 알림 문구 검사 함수의 지문');
+        ${valuesList(REMINDER_PINNED)}) x(sig, md5) WHERE pg_temp.md5_of(x.sig) <> x.md5), 'E0', '새 함수 4개·다시 정의한 알림 문구 검사 함수의 지문');
     v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.market_purchase_orders WHERE download_reminded_expires_at IS NOT NULL) = 0, 'E0', '기존 주문의 알린 기한은 모두 비어 있음');
     v_log := v_log || pg_temp.ensure(public.member_notification_texts_problem(pg_temp.texts()) IS NULL AND md5(pg_temp.texts()::text) = pg_temp.ctx('texts_before'), 'E0',
       '지금 저장된 알림 문구 값은 그대로이고 새 검사를 통과');
@@ -1140,14 +1141,13 @@ const E0 = isolatedCase('rh_e0', 'E0', `
       AND public.member_notification_texts_problem(jsonb_set(pg_temp.texts(), '{kinds,marketDownloadHoldExpiring}', v_p || '{"title": ""}')) = 'kinds.marketDownloadHoldExpiring.title', 'E0',
       '모르는 종류·있던 종류 빼기·새 종류의 빠진 칸·빈 제목은 거절');
     SET LOCAL ROLE service_role;
-    v_r := pg_temp.try_json($q$SELECT to_jsonb(count(*)) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 10)$q$);
+    v_r := pg_temp.try_json($q$SELECT to_jsonb(count(*)) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 10, '{}')$q$);
     v_j := to_jsonb(ARRAY[pg_temp.try_sql('SELECT public.market_download_reminder_days_before()'),
-                          pg_temp.try_sql($q$SELECT public.market_download_order_has_unreceived('00000000-0000-4000-8000-000000000000')$q$),
                           pg_temp.try_sql($q$SELECT public.member_notification_texts_problem('{}'::jsonb)$q$)]);
     RESET ROLE;
     v_log := v_log || pg_temp.expect(v_r, 'OK 0', 'E0', '[service_role] 알림 설정 행이 없으면 고르기 함수는 0줄(오류 없음)');
-    v_log := v_log || pg_temp.ensure((v_j ->> 0) LIKE 'ERR permission denied%' AND (v_j ->> 1) LIKE 'ERR permission denied%' AND (v_j ->> 2) LIKE 'ERR permission denied%', 'E0',
-      '[service_role] 내부용 함수 셋은 직접 부를 수 없다: ' || v_j::text);`)
+    v_log := v_log || pg_temp.ensure((v_j ->> 0) LIKE 'ERR permission denied%' AND (v_j ->> 1) LIKE 'ERR permission denied%', 'E0',
+      '[service_role] 내부용 함수 둘은 직접 부를 수 없다: ' || v_j::text);`)
 
 // E1: 고르기·잡기·풀기 — 일수는 시행 값(7·7·7). 며칠 전 값은 1(시행 스크립트의 값과 같다). 모든 호출은 서비스 키 역할(route 가 부르는 꼴)
 const E1 = isolatedCase('rh_e1', 'E1', `
@@ -1168,8 +1168,8 @@ const E1 = isolatedCase('rh_e1', 'E1', `
     v_r := pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf(REMINDER_KINDS, 50, '%s')})$q$, v_ids));
     v_j := to_jsonb(ARRAY[
       pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf("ARRAY['marketDownloadAfterExpiring']", 50, '%s')})$q$, v_ids)),
-      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 1)))$q$)),
-      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 0)))$q$))]);
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 1, '{}')))$q$)),
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 0, '{}')))$q$))]);
     RESET ROLE;
     v_log := v_log || pg_temp.expect(v_r, format('OK "%s:marketDownloadHoldExpiring,%s:marketDownloadHoldExpiring"', v_o4, v_o1), 'E1',
       '[service_role] 고르기: 마지막 날이 오늘(하루 빠진 실행의 뒤늦은 알림)·내일인 주문만, 기한이 이른 것부터. 모레·이미 지난 기한·권리 없는 주문은 빠짐');
@@ -1224,16 +1224,24 @@ const E1 = isolatedCase('rh_e1', 'E1', `
     v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o2)).download_expires_at = pg_temp.deadline(now(), 1) AND (pg_temp.ord(v_o2)).download_reminded_expires_at = v_t, 'E1',
       '기한이 받은 날 기준으로 다시 찍히고 알린 기한은 옛 기한 그대로');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf(REMINDER_KINDS, 50, 'ARRAY[%L]::uuid[]')})$q$, v_o2)),
-      format('OK "%s:marketDownloadAfterExpiring"', v_o2), 'E1', '새 기한으로 다시 고른다(받은 뒤 알림 — 구성 기록이 없는 패키지는 판정할 수 없어 보내는 쪽)');
+      format('OK "%s:marketDownloadAfterExpiring"', v_o2), 'E1', '새 기한으로 다시 고른다(받은 뒤 알림 — 남은 파일 판정은 route 몫)');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb(ARRAY(SELECT public.claim_market_download_reminders(ARRAY[%L]::uuid[], 'marketDownloadHoldExpiring', %L)))$q$, v_o2,
       (pg_temp.ord(v_o2)).download_expires_at)), 'OK []', 'E1', '고른 뒤 처음 받아 종류가 바뀐 주문은 옛 종류로 잡히지 않는다');
-    -- 받은 뒤: 개별 자료 주문은 받은 기록이 있으면 받은 자료다(환불 판정과 같은 규칙) — 남은 것이 없어 보내지 않는다
+    -- 받은 뒤: 고르기 함수는 받은 뒤 주문을 기한으로만 고른다(아직 받지 않은 파일이 남았는지는 route 가 파일 단위로 판정한다 — 계획 11-4).
+    --   route 가 '다 받음'으로 판정해 넘긴 주문(p_skip_order_ids)은 빼고, 알린 기한은 적지 않는다
     v_o3 := pg_temp.fake_order(v_u, 'subproduct', now() - interval '7 days', 7, 7, 1);
     v_e2 := pg_temp.active_ent(v_o3, 2);
     v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.download_sql(v_o3, v_e2, now())), 'OK', 'E1', '개별 자료 주문을 처음 받음');
     v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o3)).download_expires_at = pg_temp.deadline(now(), 1), 'E1', '그 주문의 마지막 날은 내일(창 안)');
-    v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf(REMINDER_KINDS, 50, 'ARRAY[%L]::uuid[]')})$q$, v_o3)), 'OK ""', 'E1',
-      '다 받은 주문에는 받은 뒤 알림을 보내지 않는다');
+    SET LOCAL ROLE service_role;
+    v_j := to_jsonb(ARRAY[
+      pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf(REMINDER_KINDS, 50, 'ARRAY[%L]::uuid[]')})$q$, v_o3)),
+      pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf(REMINDER_KINDS, 50, 'ARRAY[%L]::uuid[]', 'ARRAY[%L]::uuid[]')})$q$, v_o3, v_o3)),
+      pg_temp.try_json(format($q$SELECT to_jsonb(${candidatesOf(REMINDER_KINDS, 50, 'ARRAY[%L]::uuid[]', 'NULL')})$q$, v_o3))]);
+    RESET ROLE;
+    v_log := v_log || pg_temp.ensure((v_j ->> 0) = format('OK "%s:marketDownloadAfterExpiring"', v_o3) AND (v_j ->> 1) = 'OK ""'
+      AND (v_j ->> 2) = format('OK "%s:marketDownloadAfterExpiring"', v_o3) AND (pg_temp.ord(v_o3)).download_reminded_expires_at IS NULL, 'E1',
+      '[service_role] 받은 뒤 주문은 고르고, 넘겨받은 주문은 빼며(NULL 은 빈 목록), 알린 기한은 비어 있다: ' || v_j::text);
     -- 기한 없는 주문(시행 전 구매)
     v_o5 := pg_temp.fake_order(v_a, 'subproduct', now() - interval '6 days', 30, NULL, NULL);
     PERFORM pg_temp.active_ent(v_o5, 3);
@@ -1242,9 +1250,9 @@ const E1 = isolatedCase('rh_e1', 'E1', `
     -- 며칠 전 값을 지우면(끄기) 아무것도 고르지 않는다. 값이 틀려도 같다
     UPDATE public.system_settings SET value = '{"daysBefore": 0}' WHERE key = 'market_download_reminder';
     v_log := v_log || pg_temp.ensure(public.market_download_reminder_days_before() IS NULL
-      AND (SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 50)) = 0, 'E1', '며칠 전 값이 틀리면(0) 아무것도 고르지 않는다');
+      AND (SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 50, '{}')) = 0, 'E1', '며칠 전 값이 틀리면(0) 아무것도 고르지 않는다');
     DELETE FROM public.system_settings WHERE key = 'market_download_reminder';
-    v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 50)) = 0, 'E1', '설정 행이 없으면 아무것도 고르지 않는다');`)
+    v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.market_download_reminder_candidates(${REMINDER_KINDS}, 50, '{}')) = 0, 'E1', '설정 행이 없으면 아무것도 고르지 않는다');`)
 
 // E2: 예약 실행·시행/끄기 스크립트의 알림 블록·down 사전 검사 → down → 다시 적용
 const E2 = isolatedCase('rh_e2', 'E2', `
@@ -1294,7 +1302,7 @@ const E2 = isolatedCase('rh_e2', 'E2', `
     v_log := v_log || pg_temp.ensure((SELECT count(*) FROM cron.job j WHERE j.jobname = 'market-download-reminder-daily') = 0, 'E2', '작업 0건');
     v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.ctx('src_reminder_down')), 'OK', 'E2', '알림 틀 down');
     v_log := v_log || pg_temp.ensure(pg_temp.md5_of('public.member_notification_texts_problem(jsonb)') = 'a4da56aadb20f668d99e5bf3121ad0e1'
-      AND pg_temp.md5_of('public.market_download_reminder_candidates(text[],integer)') = 'missing'
+      AND pg_temp.md5_of('public.market_download_reminder_candidates(text[],integer,uuid[])') = 'missing'
       AND public.member_notification_texts_problem(pg_temp.texts()) IS NULL
       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'market_purchase_orders' AND column_name = 'download_reminded_expires_at'), 'E2',
       '알림 문구 검사가 16번 값으로 돌아가고 새 함수는 지워지며 열은 남는다');

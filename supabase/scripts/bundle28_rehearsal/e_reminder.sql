@@ -3580,10 +3580,10 @@ SELECT pg_temp.ctx_set('src_reminder', $rh_src_reminder$-- 28번 묶음(기한 �
 --   1. 열: market_purchase_orders.download_reminded_expires_at — 알림을 보낸(잡은) 기한. 지금 기한(download_expires_at)과 다르면 아직 알리지 않은 기한이다.
 --      기한이 바뀌면(처음 받기·관리자 [기한 다시 열기]·환불 거부 뒤 연장) 두 값이 달라져 새 기한에 대해 다시 한 번 알린다. NULL 허용·기본값 없음.
 --      28번의 가드 트리거(guard_market_purchase_orders_periods)는 이 열을 보지 않는다(VERIFY 가 확인).
---   2. 새 함수 5개:
+--   2. 새 함수 4개:
 --      market_download_reminder_days_before()            — 설정 system_settings 'market_download_reminder' 의 daysBefore(1~3650 정수, 없거나 틀리면 NULL = 보내지 않음). 내부용.
---      market_download_order_has_unreceived(uuid)        — 그 주문에 아직 받지 않은 자료가 남았는가. 환불 판정의 '받은 자료' 규칙을 그대로 쓴다(새 규칙 없음). 내부용.
---      market_download_reminder_candidates(text[], int)  — 알릴 주문 고르기(읽기만). service_role 만.
+--      market_download_reminder_candidates(text[], int, uuid[]) — 알릴 주문 고르기(읽기만, 기한으로만 고른다). service_role 만.
+--        받은 뒤 주문에 아직 받지 않은 파일이 남았는지는 이 파일에 없다 — 예약 실행 route 가 자료 보관함과 같은 TS 규칙(파일 단위)으로 거른다(계획 11-4).
 --      claim_market_download_reminders(uuid[], text, timestamptz)   — 고른 주문을 '이 기한은 알렸다'로 잡는다(한 문장 UPDATE — 두 실행이 겹쳐도 한쪽만 잡는다). service_role 만.
 --      release_market_download_reminders(uuid[], timestamptz)       — 보내지 못했을 때 잡은 것을 푼다(다음 실행이 다시 고른다). service_role 만.
 --   3. 재정의: member_notification_texts_problem(16번) — 종류 목록 끝에 marketDownloadHoldExpiring·marketDownloadAfterExpiring 을 더하고,
@@ -3605,8 +3605,7 @@ DECLARE
   v_changed text[] := ARRAY['public.member_notification_texts_problem(jsonb)', 'a4da56aadb20f668d99e5bf3121ad0e1', 'c310527f7d137dbb2117ac49f897d547'];
   -- 그대로여야 함(새 함수가 부른다)
   v_same text[][] := ARRAY[
-    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d'],
-    ARRAY['public.market_bundle_refund_state(uuid)', 'c072455156280b1aa9631a9c78161a7a']
+    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d']
   ];
   v_md5 text;
   v_value jsonb;
@@ -3635,9 +3634,8 @@ BEGIN
   IF to_regprocedure('public.guard_market_purchase_orders_periods()') IS NULL THEN
     RAISE EXCEPTION 'PRECHECK: public.guard_market_purchase_orders_periods() missing — apply 20261228100000_market_download_period.sql first';
   END IF;
-  IF to_regclass('public.market_entitlements') IS NULL OR to_regclass('public.market_refund_requests') IS NULL
-     OR to_regclass('public.market_download_events') IS NULL THEN
-    RAISE EXCEPTION 'PRECHECK: market_entitlements / market_refund_requests / market_download_events missing';
+  IF to_regclass('public.market_entitlements') IS NULL OR to_regclass('public.market_refund_requests') IS NULL THEN
+    RAISE EXCEPTION 'PRECHECK: market_entitlements / market_refund_requests missing';
   END IF;
   -- 지금 저장된 알림 문구 값이 지금 검사를 통과해야 한다(다시 정의한 뒤에도 그대로 통과하는지 VERIFY 가 본다)
   SELECT s.value INTO v_value FROM public.system_settings s WHERE s.key = 'member_notification_texts';
@@ -3671,46 +3669,18 @@ AS $fn_market_download_reminder_days_before$
    WHERE s.key = 'market_download_reminder'
 $fn_market_download_reminder_days_before$;
 
--- 2-2. 그 주문에 아직 받지 않은 자료가 남았는가. 환불 판정이 쓰는 '받은 자료' 규칙을 그대로 쓴다(받은 것으로 보는 자료 포함 — 계획 7-1).
---    개별 자료 주문: 그 주문의 다운로드 기록이 한 줄이라도 있으면 받은 것(src/lib/market-refunds.ts 의 전체 환불 판정과 같다).
---    전체 패키지 주문: 구매 때의 구성 − 받은 자료 − 환불된 자료(market_partial_refund_calc 의 대상 계산과 같은 식, market_bundle_refund_state).
---    구성 기록이 없어 판정할 수 없으면 남은 것으로 본다(알림을 놓치면 회원이 자료를 잃는다 — 애매하면 보내는 쪽).
-CREATE OR REPLACE FUNCTION public.market_download_order_has_unreceived(p_order_id uuid)
- RETURNS boolean
- LANGUAGE plpgsql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $fn_market_download_order_has_unreceived$
-DECLARE
-  v_type text;
-  v_state jsonb;
-BEGIN
-  SELECT o.purchase_type INTO v_type FROM public.market_purchase_orders o WHERE o.id = p_order_id;
-  IF NOT FOUND THEN
-    RETURN false;
-  END IF;
-  IF v_type <> 'bundle' THEN
-    RETURN NOT EXISTS (SELECT 1 FROM public.market_download_events d WHERE d.order_id = p_order_id);
-  END IF;
-  v_state := public.market_bundle_refund_state(p_order_id);
-  IF jsonb_array_length(v_state -> 'composition') = 0 THEN
-    RETURN true;
-  END IF;
-  RETURN EXISTS (
-    SELECT 1 FROM jsonb_array_elements(v_state -> 'composition') e
-     WHERE NOT ((e ->> 'subproduct_id') IN (SELECT jsonb_array_elements_text(v_state -> 'provided')))
-       AND NOT ((e ->> 'subproduct_id') IN (SELECT jsonb_array_elements_text(v_state -> 'refunded'))));
-END;
-$fn_market_download_order_has_unreceived$;
-
--- 2-3. 알릴 주문 고르기(읽기만). 한 줄 = 주문 하나. kind 는 알림 종류 키다(받기 전 marketDownloadHoldExpiring · 받은 뒤 marketDownloadAfterExpiring).
+-- 2-2. 알릴 주문 고르기(읽기만). 한 줄 = 주문 하나. kind 는 알림 종류 키다(받기 전 marketDownloadHoldExpiring · 받은 뒤 marketDownloadAfterExpiring).
 --    고르는 범위: 기한이 아직 남았고(이미 지난 기한에는 보내지 않는다) 마지막 날이 '오늘 + daysBefore 일'보다 늦지 않은 주문.
 --      기한은 늘 마지막 날의 다음 날 00:00(한국 시간)이라, '기한 ≤ market_refund_deadline(지금, daysBefore)'가 그 뜻이다(다른 기한과 같은 식·같은 시간대).
 --      예약 실행이 하루 빠져도 다음 실행이 마지막 날에 고른다. daysBefore 가 그 주문의 일수와 같거나 크면 주문이 생긴 뒤 첫 실행에서 고른다.
 --    빼는 것: 완료가 아닌 주문(환불 끝남), 살아 있는 권리가 없는 주문, 환불 심사 중인 주문(받기가 막혀 있다 — 거부되면 기한이 늦춰져 새 기한으로 다시 고른다),
---      이미 이 기한으로 알린 주문, 받은 뒤인데 남은 자료가 없는 주문(대표: "이미 파일을 다 받았다면 알림은 없어도 돼").
+--      이미 이 기한으로 알린 주문, p_skip_order_ids 의 주문.
+--    받은 뒤 주문에 아직 받지 않은 파일이 남았는지는 여기서 보지 않는다(대표: "이미 파일을 다 받았다면 알림은 없어도 돼"). 예약 실행 route 가
+--      자료 보관함이 받기 버튼을 그리는 TS 규칙 그대로 파일 단위로 판정하고, 다 받은 주문은 p_skip_order_ids 로 넘겨 같은 실행에서 다시 고르지 않게 한다
+--      (판정을 SQL 과 TS 두 곳에 쓰지 않는다 — 계획 11-4). 알린 기한은 적지 않으므로 다음 실행이 다시 판정한다.
+--    p_skip_order_ids 의 원소는 NULL 이 아니어야 한다(NULL 이 하나라도 있으면 '= ANY' 가 NULL 이 되어 모든 주문이 빠진다). route 는 이 함수가 돌려준 주문 id 만 넘긴다.
 --    기한 없는 주문(시행 전 구매·끄기 뒤 구매)은 download_expires_at 이 NULL 이라 들지 않는다. 탈퇴 회원은 알림 표의 기존 가드가 막는다.
-CREATE OR REPLACE FUNCTION public.market_download_reminder_candidates(p_kinds text[], p_limit integer)
+CREATE OR REPLACE FUNCTION public.market_download_reminder_candidates(p_kinds text[], p_limit integer, p_skip_order_ids uuid[])
  RETURNS TABLE(order_id uuid, user_id uuid, kind text, expires_at timestamp with time zone)
  LANGUAGE sql
  STABLE
@@ -3727,14 +3697,14 @@ AS $fn_market_download_reminder_candidates$
              AND o.download_expires_at <= public.market_refund_deadline(now(), public.market_download_reminder_days_before())
              AND o.download_reminded_expires_at IS DISTINCT FROM o.download_expires_at
              AND EXISTS (SELECT 1 FROM public.market_entitlements e WHERE e.source_order_id = o.id AND e.status = 'active')
-             AND NOT EXISTS (SELECT 1 FROM public.market_refund_requests r WHERE r.order_id = o.id AND r.status = 'pending')) c
+             AND NOT EXISTS (SELECT 1 FROM public.market_refund_requests r WHERE r.order_id = o.id AND r.status = 'pending')
+             AND NOT o.id = ANY (COALESCE(p_skip_order_ids, '{}'))) c
    WHERE c.kind = ANY (p_kinds)
-     AND (c.kind = 'marketDownloadHoldExpiring' OR public.market_download_order_has_unreceived(c.id))
    ORDER BY c.download_expires_at, c.user_id, c.kind, c.id
    LIMIT LEAST(GREATEST(COALESCE(p_limit, 0), 0), 500)
 $fn_market_download_reminder_candidates$;
 
--- 2-4. 잡기: 고를 때 본 기한·종류가 그대로일 때만 '이 기한은 알렸다'로 적고, 적은 주문 id 를 돌려준다. 돌려받은 주문에만 알림을 보낸다.
+-- 2-3. 잡기: 고를 때 본 기한·종류가 그대로일 때만 '이 기한은 알렸다'로 적고, 적은 주문 id 를 돌려준다. 돌려받은 주문에만 알림을 보낸다.
 --    한 문장 UPDATE 라 두 실행이 겹쳐도 뒤쪽은 행 잠금을 기다렸다가 바뀐 행으로 조건을 다시 봐 0줄이 된다(같은 기한에 두 번 보내지 않는다).
 --    고른 뒤 회원이 처음 받아 기한·종류가 바뀌었으면 0줄이다(새 기한은 그 기한의 차례에 다시 고른다).
 CREATE OR REPLACE FUNCTION public.claim_market_download_reminders(p_order_ids uuid[], p_kind text, p_expires_at timestamp with time zone)
@@ -3754,7 +3724,7 @@ AS $fn_claim_market_download_reminders$
   RETURNING o.id
 $fn_claim_market_download_reminders$;
 
--- 2-5. 풀기: 알림을 넣지 못했을 때 잡은 것을 되돌린다(잡은 기한 그대로일 때만). 다음 실행이 다시 고른다. 푼 줄 수를 돌려준다.
+-- 2-4. 풀기: 알림을 넣지 못했을 때 잡은 것을 되돌린다(잡은 기한 그대로일 때만). 다음 실행이 다시 고른다. 푼 줄 수를 돌려준다.
 CREATE OR REPLACE FUNCTION public.release_market_download_reminders(p_order_ids uuid[], p_expires_at timestamp with time zone)
  RETURNS integer
  LANGUAGE sql
@@ -3771,11 +3741,10 @@ AS $fn_release_market_download_reminders$
 $fn_release_market_download_reminders$;
 
 REVOKE ALL ON FUNCTION public.market_download_reminder_days_before() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.market_download_order_has_unreceived(uuid) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.market_download_reminder_candidates(text[], integer) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.market_download_reminder_candidates(text[], integer, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.claim_market_download_reminders(uuid[], text, timestamptz) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.release_market_download_reminders(uuid[], timestamptz) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.market_download_reminder_candidates(text[], integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.market_download_reminder_candidates(text[], integer, uuid[]) TO service_role;
 GRANT EXECUTE ON FUNCTION public.claim_market_download_reminders(uuid[], text, timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.release_market_download_reminders(uuid[], timestamptz) TO service_role;
 
@@ -3902,14 +3871,12 @@ DECLARE
   v_md5 text[][] := ARRAY[
     ARRAY['public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'],
     ARRAY['public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'],
-    ARRAY['public.market_download_order_has_unreceived(uuid)', '2a753b7376d65d5f3562d10b49db7488'],
-    ARRAY['public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'],
+    ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'],
     ARRAY['public.claim_market_download_reminders(uuid[],text,timestamp with time zone)', 'b79db41185b6aeaeac10f540ef37f223'],
     ARRAY['public.release_market_download_reminders(uuid[],timestamp with time zone)', 'f6a96f65d114fd4dafb2d7cb092fcc14']
   ];
   v_same text[][] := ARRAY[
-    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d'],
-    ARRAY['public.market_bundle_refund_state(uuid)', 'c072455156280b1aa9631a9c78161a7a']
+    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d']
   ];
   v_fn text;
   v_value jsonb;
@@ -3933,7 +3900,7 @@ BEGIN
     END IF;
   END LOOP;
   -- 권한: 고르기·잡기·풀기는 SECURITY DEFINER + search_path 고정, service_role 만
-  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_candidates(text[],integer)',
+  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])',
                               'public.claim_market_download_reminders(uuid[],text,timestamp with time zone)',
                               'public.release_market_download_reminders(uuid[],timestamp with time zone)'] LOOP
     IF (SELECT p.prosecdef FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn)) IS NOT TRUE
@@ -3945,9 +3912,8 @@ BEGIN
       RAISE EXCEPTION 'VERIFY: % must be SECURITY DEFINER, service_role only', v_fn;
     END IF;
   END LOOP;
-  -- 내부용 셋: search_path 고정, API 역할 실행 권한 없음
-  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()', 'public.market_download_order_has_unreceived(uuid)',
-                              'public.member_notification_texts_problem(jsonb)'] LOOP
+  -- 내부용 둘: search_path 고정, API 역할 실행 권한 없음
+  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()', 'public.member_notification_texts_problem(jsonb)'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn) AND 'search_path=public, pg_temp' = ANY (p.proconfig))
        OR has_function_privilege('service_role', v_fn, 'EXECUTE') OR has_function_privilege('anon', v_fn, 'EXECUTE')
        OR has_function_privilege('authenticated', v_fn, 'EXECUTE')
@@ -3979,7 +3945,7 @@ $verify_market_download_reminder$;
 NOTIFY pgrst, 'reload schema';
 $rh_src_reminder$);
 SELECT pg_temp.ctx_set('src_reminder_down', $rh_src_reminder_down$-- 28번 묶음(기한 하루 전 알림) 되돌리기: supabase/migrations/20261228101000_market_download_reminder.sql 의 함수만 걷어 낸다(계획 docs/plan-bundle28-download-period.md 12-1·12-5).
--- 하는 일: 새 함수 5개를 지우고, 알림 문구 구조 검사 member_notification_texts_problem 을 16번 정의(2026-11-30 운영 값)로 되돌린다.
+-- 하는 일: 새 함수 4개를 지우고, 알림 문구 구조 검사 member_notification_texts_problem 을 16번 정의(2026-11-30 운영 값)로 되돌린다.
 -- 남기는 것: 열 download_reminded_expires_at 과 이미 적힌 값(주문 표의 다른 28번 열과 같다 — 증빙이고 해가 없다).
 -- 순서(바꾸면 안 된다): ① 끄기 스크립트(알림 설정 행과 알림 글 두 종류를 지운다) → ② 예약 실행 되돌리기(20261228110000 down)
 --   → ③ 코드를 28번 전으로 되돌리고 운영에 나간 것을 확인 → ④ 이 파일. 28번 본 마이그레이션의 down 과는 어느 쪽이 먼저여도 된다(서로 부르지 않는다).
@@ -4020,11 +3986,10 @@ BEGIN
 END;
 $down_precheck_market_download_reminder$;
 
--- 1. 새 함수 5개 ---------------------------------------------------------------------------------------------------
+-- 1. 새 함수 4개 ---------------------------------------------------------------------------------------------------
 DROP FUNCTION IF EXISTS public.release_market_download_reminders(uuid[], timestamptz);
 DROP FUNCTION IF EXISTS public.claim_market_download_reminders(uuid[], text, timestamptz);
-DROP FUNCTION IF EXISTS public.market_download_reminder_candidates(text[], integer);
-DROP FUNCTION IF EXISTS public.market_download_order_has_unreceived(uuid);
+DROP FUNCTION IF EXISTS public.market_download_reminder_candidates(text[], integer, uuid[]);
 DROP FUNCTION IF EXISTS public.market_download_reminder_days_before();
 
 -- 2. 알림 문구 구조 검사를 16번 정의로(서명 그대로 — 실행 권한은 그대로 남는다) ---------------------------------------------
@@ -4151,8 +4116,8 @@ BEGIN
      OR has_function_privilege('authenticated', 'public.member_notification_texts_problem(jsonb)', 'EXECUTE') THEN
     RAISE EXCEPTION 'DOWN VERIFY: member_notification_texts_problem must stay internal';
   END IF;
-  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()', 'public.market_download_order_has_unreceived(uuid)',
-                              'public.market_download_reminder_candidates(text[],integer)',
+  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()',
+                              'public.market_download_reminder_candidates(text[],integer,uuid[])',
                               'public.claim_market_download_reminders(uuid[],text,timestamp with time zone)',
                               'public.release_market_download_reminders(uuid[],timestamp with time zone)'] LOOP
     IF to_regprocedure(v_fn) IS NOT NULL THEN
@@ -4196,7 +4161,7 @@ BEGIN
     RAISE EXCEPTION 'MARKET_DOWNLOAD_REMINDER_CRON: vault secrets are missing';
   END IF;
   -- route 가 부르는 DB 함수가 먼저 있어야 한다
-  IF to_regprocedure('public.market_download_reminder_candidates(text[],integer)') IS NULL
+  IF to_regprocedure('public.market_download_reminder_candidates(text[],integer,uuid[])') IS NULL
      OR to_regprocedure('public.claim_market_download_reminders(uuid[],text,timestamp with time zone)') IS NULL
      OR to_regprocedure('public.release_market_download_reminders(uuid[],timestamp with time zone)') IS NULL THEN
     RAISE EXCEPTION 'MARKET_DOWNLOAD_REMINDER_CRON: apply 20261228101000_market_download_reminder.sql first';
@@ -4272,8 +4237,7 @@ DECLARE
   c_functions constant text[][] := ARRAY[
     ARRAY['public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'],
     ARRAY['public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'],
-    ARRAY['public.market_download_order_has_unreceived(uuid)', '2a753b7376d65d5f3562d10b49db7488'],
-    ARRAY['public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'],
+    ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'],
     ARRAY['public.claim_market_download_reminders(uuid[],text,timestamp with time zone)', 'b79db41185b6aeaeac10f540ef37f223'],
     ARRAY['public.release_market_download_reminders(uuid[],timestamp with time zone)', 'f6a96f65d114fd4dafb2d7cb092fcc14'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
@@ -4351,7 +4315,7 @@ BEGIN
     RAISE EXCEPTION 'VERIFY: member_notification_texts (only the two kinds and revision may change)';
   END IF;
   -- 고르기 함수가 지금 값으로 돈다(오류 없이 끝나야 한다)
-  PERFORM count(*) FROM public.market_download_reminder_candidates(ARRAY(SELECT jsonb_object_keys(c_kinds)), 1);
+  PERFORM count(*) FROM public.market_download_reminder_candidates(ARRAY(SELECT jsonb_object_keys(c_kinds)), 1, '{}');
   IF (SELECT count(*) FROM public.admin_audit_log WHERE action = 'member_notification_texts_update' AND details ->> 'bundle' = 'bundle28_reminder_on'
        AND (details ->> 'saved_at')::timestamptz >= v_started) <> 1 THEN
     RAISE EXCEPTION 'VERIFY: audit row';
@@ -4367,7 +4331,7 @@ DECLARE
   c_functions constant text[][] := ARRAY[
     ARRAY['public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'],
     ARRAY['public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'],
-    ARRAY['public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'],
+    ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
   ];
   v_actor uuid;
@@ -4429,7 +4393,7 @@ BEGIN
     RAISE EXCEPTION 'VERIFY: member_notification_texts (the two kinds must be gone, nothing else may change)';
   END IF;
   -- 끈 뒤에는 고를 것이 없다
-  IF EXISTS (SELECT 1 FROM public.market_download_reminder_candidates(c_kind_keys, 1)) THEN
+  IF EXISTS (SELECT 1 FROM public.market_download_reminder_candidates(c_kind_keys, 1, '{}')) THEN
     RAISE EXCEPTION 'VERIFY: reminder candidates must be empty after off';
   END IF;
   IF (SELECT count(*) FROM public.admin_audit_log WHERE action = 'member_notification_texts_update' AND details ->> 'bundle' = 'bundle28_reminder_off'
@@ -6019,10 +5983,10 @@ NOTIFY pgrst, 'reload schema';
 --   1. 열: market_purchase_orders.download_reminded_expires_at — 알림을 보낸(잡은) 기한. 지금 기한(download_expires_at)과 다르면 아직 알리지 않은 기한이다.
 --      기한이 바뀌면(처음 받기·관리자 [기한 다시 열기]·환불 거부 뒤 연장) 두 값이 달라져 새 기한에 대해 다시 한 번 알린다. NULL 허용·기본값 없음.
 --      28번의 가드 트리거(guard_market_purchase_orders_periods)는 이 열을 보지 않는다(VERIFY 가 확인).
---   2. 새 함수 5개:
+--   2. 새 함수 4개:
 --      market_download_reminder_days_before()            — 설정 system_settings 'market_download_reminder' 의 daysBefore(1~3650 정수, 없거나 틀리면 NULL = 보내지 않음). 내부용.
---      market_download_order_has_unreceived(uuid)        — 그 주문에 아직 받지 않은 자료가 남았는가. 환불 판정의 '받은 자료' 규칙을 그대로 쓴다(새 규칙 없음). 내부용.
---      market_download_reminder_candidates(text[], int)  — 알릴 주문 고르기(읽기만). service_role 만.
+--      market_download_reminder_candidates(text[], int, uuid[]) — 알릴 주문 고르기(읽기만, 기한으로만 고른다). service_role 만.
+--        받은 뒤 주문에 아직 받지 않은 파일이 남았는지는 이 파일에 없다 — 예약 실행 route 가 자료 보관함과 같은 TS 규칙(파일 단위)으로 거른다(계획 11-4).
 --      claim_market_download_reminders(uuid[], text, timestamptz)   — 고른 주문을 '이 기한은 알렸다'로 잡는다(한 문장 UPDATE — 두 실행이 겹쳐도 한쪽만 잡는다). service_role 만.
 --      release_market_download_reminders(uuid[], timestamptz)       — 보내지 못했을 때 잡은 것을 푼다(다음 실행이 다시 고른다). service_role 만.
 --   3. 재정의: member_notification_texts_problem(16번) — 종류 목록 끝에 marketDownloadHoldExpiring·marketDownloadAfterExpiring 을 더하고,
@@ -6044,8 +6008,7 @@ DECLARE
   v_changed text[] := ARRAY['public.member_notification_texts_problem(jsonb)', 'a4da56aadb20f668d99e5bf3121ad0e1', 'c310527f7d137dbb2117ac49f897d547'];
   -- 그대로여야 함(새 함수가 부른다)
   v_same text[][] := ARRAY[
-    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d'],
-    ARRAY['public.market_bundle_refund_state(uuid)', 'c072455156280b1aa9631a9c78161a7a']
+    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d']
   ];
   v_md5 text;
   v_value jsonb;
@@ -6074,9 +6037,8 @@ BEGIN
   IF to_regprocedure('public.guard_market_purchase_orders_periods()') IS NULL THEN
     RAISE EXCEPTION 'PRECHECK: public.guard_market_purchase_orders_periods() missing — apply 20261228100000_market_download_period.sql first';
   END IF;
-  IF to_regclass('public.market_entitlements') IS NULL OR to_regclass('public.market_refund_requests') IS NULL
-     OR to_regclass('public.market_download_events') IS NULL THEN
-    RAISE EXCEPTION 'PRECHECK: market_entitlements / market_refund_requests / market_download_events missing';
+  IF to_regclass('public.market_entitlements') IS NULL OR to_regclass('public.market_refund_requests') IS NULL THEN
+    RAISE EXCEPTION 'PRECHECK: market_entitlements / market_refund_requests missing';
   END IF;
   -- 지금 저장된 알림 문구 값이 지금 검사를 통과해야 한다(다시 정의한 뒤에도 그대로 통과하는지 VERIFY 가 본다)
   SELECT s.value INTO v_value FROM public.system_settings s WHERE s.key = 'member_notification_texts';
@@ -6110,46 +6072,18 @@ AS $fn_market_download_reminder_days_before$
    WHERE s.key = 'market_download_reminder'
 $fn_market_download_reminder_days_before$;
 
--- 2-2. 그 주문에 아직 받지 않은 자료가 남았는가. 환불 판정이 쓰는 '받은 자료' 규칙을 그대로 쓴다(받은 것으로 보는 자료 포함 — 계획 7-1).
---    개별 자료 주문: 그 주문의 다운로드 기록이 한 줄이라도 있으면 받은 것(src/lib/market-refunds.ts 의 전체 환불 판정과 같다).
---    전체 패키지 주문: 구매 때의 구성 − 받은 자료 − 환불된 자료(market_partial_refund_calc 의 대상 계산과 같은 식, market_bundle_refund_state).
---    구성 기록이 없어 판정할 수 없으면 남은 것으로 본다(알림을 놓치면 회원이 자료를 잃는다 — 애매하면 보내는 쪽).
-CREATE OR REPLACE FUNCTION public.market_download_order_has_unreceived(p_order_id uuid)
- RETURNS boolean
- LANGUAGE plpgsql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $fn_market_download_order_has_unreceived$
-DECLARE
-  v_type text;
-  v_state jsonb;
-BEGIN
-  SELECT o.purchase_type INTO v_type FROM public.market_purchase_orders o WHERE o.id = p_order_id;
-  IF NOT FOUND THEN
-    RETURN false;
-  END IF;
-  IF v_type <> 'bundle' THEN
-    RETURN NOT EXISTS (SELECT 1 FROM public.market_download_events d WHERE d.order_id = p_order_id);
-  END IF;
-  v_state := public.market_bundle_refund_state(p_order_id);
-  IF jsonb_array_length(v_state -> 'composition') = 0 THEN
-    RETURN true;
-  END IF;
-  RETURN EXISTS (
-    SELECT 1 FROM jsonb_array_elements(v_state -> 'composition') e
-     WHERE NOT ((e ->> 'subproduct_id') IN (SELECT jsonb_array_elements_text(v_state -> 'provided')))
-       AND NOT ((e ->> 'subproduct_id') IN (SELECT jsonb_array_elements_text(v_state -> 'refunded'))));
-END;
-$fn_market_download_order_has_unreceived$;
-
--- 2-3. 알릴 주문 고르기(읽기만). 한 줄 = 주문 하나. kind 는 알림 종류 키다(받기 전 marketDownloadHoldExpiring · 받은 뒤 marketDownloadAfterExpiring).
+-- 2-2. 알릴 주문 고르기(읽기만). 한 줄 = 주문 하나. kind 는 알림 종류 키다(받기 전 marketDownloadHoldExpiring · 받은 뒤 marketDownloadAfterExpiring).
 --    고르는 범위: 기한이 아직 남았고(이미 지난 기한에는 보내지 않는다) 마지막 날이 '오늘 + daysBefore 일'보다 늦지 않은 주문.
 --      기한은 늘 마지막 날의 다음 날 00:00(한국 시간)이라, '기한 ≤ market_refund_deadline(지금, daysBefore)'가 그 뜻이다(다른 기한과 같은 식·같은 시간대).
 --      예약 실행이 하루 빠져도 다음 실행이 마지막 날에 고른다. daysBefore 가 그 주문의 일수와 같거나 크면 주문이 생긴 뒤 첫 실행에서 고른다.
 --    빼는 것: 완료가 아닌 주문(환불 끝남), 살아 있는 권리가 없는 주문, 환불 심사 중인 주문(받기가 막혀 있다 — 거부되면 기한이 늦춰져 새 기한으로 다시 고른다),
---      이미 이 기한으로 알린 주문, 받은 뒤인데 남은 자료가 없는 주문(대표: "이미 파일을 다 받았다면 알림은 없어도 돼").
+--      이미 이 기한으로 알린 주문, p_skip_order_ids 의 주문.
+--    받은 뒤 주문에 아직 받지 않은 파일이 남았는지는 여기서 보지 않는다(대표: "이미 파일을 다 받았다면 알림은 없어도 돼"). 예약 실행 route 가
+--      자료 보관함이 받기 버튼을 그리는 TS 규칙 그대로 파일 단위로 판정하고, 다 받은 주문은 p_skip_order_ids 로 넘겨 같은 실행에서 다시 고르지 않게 한다
+--      (판정을 SQL 과 TS 두 곳에 쓰지 않는다 — 계획 11-4). 알린 기한은 적지 않으므로 다음 실행이 다시 판정한다.
+--    p_skip_order_ids 의 원소는 NULL 이 아니어야 한다(NULL 이 하나라도 있으면 '= ANY' 가 NULL 이 되어 모든 주문이 빠진다). route 는 이 함수가 돌려준 주문 id 만 넘긴다.
 --    기한 없는 주문(시행 전 구매·끄기 뒤 구매)은 download_expires_at 이 NULL 이라 들지 않는다. 탈퇴 회원은 알림 표의 기존 가드가 막는다.
-CREATE OR REPLACE FUNCTION public.market_download_reminder_candidates(p_kinds text[], p_limit integer)
+CREATE OR REPLACE FUNCTION public.market_download_reminder_candidates(p_kinds text[], p_limit integer, p_skip_order_ids uuid[])
  RETURNS TABLE(order_id uuid, user_id uuid, kind text, expires_at timestamp with time zone)
  LANGUAGE sql
  STABLE
@@ -6166,14 +6100,14 @@ AS $fn_market_download_reminder_candidates$
              AND o.download_expires_at <= public.market_refund_deadline(now(), public.market_download_reminder_days_before())
              AND o.download_reminded_expires_at IS DISTINCT FROM o.download_expires_at
              AND EXISTS (SELECT 1 FROM public.market_entitlements e WHERE e.source_order_id = o.id AND e.status = 'active')
-             AND NOT EXISTS (SELECT 1 FROM public.market_refund_requests r WHERE r.order_id = o.id AND r.status = 'pending')) c
+             AND NOT EXISTS (SELECT 1 FROM public.market_refund_requests r WHERE r.order_id = o.id AND r.status = 'pending')
+             AND NOT o.id = ANY (COALESCE(p_skip_order_ids, '{}'))) c
    WHERE c.kind = ANY (p_kinds)
-     AND (c.kind = 'marketDownloadHoldExpiring' OR public.market_download_order_has_unreceived(c.id))
    ORDER BY c.download_expires_at, c.user_id, c.kind, c.id
    LIMIT LEAST(GREATEST(COALESCE(p_limit, 0), 0), 500)
 $fn_market_download_reminder_candidates$;
 
--- 2-4. 잡기: 고를 때 본 기한·종류가 그대로일 때만 '이 기한은 알렸다'로 적고, 적은 주문 id 를 돌려준다. 돌려받은 주문에만 알림을 보낸다.
+-- 2-3. 잡기: 고를 때 본 기한·종류가 그대로일 때만 '이 기한은 알렸다'로 적고, 적은 주문 id 를 돌려준다. 돌려받은 주문에만 알림을 보낸다.
 --    한 문장 UPDATE 라 두 실행이 겹쳐도 뒤쪽은 행 잠금을 기다렸다가 바뀐 행으로 조건을 다시 봐 0줄이 된다(같은 기한에 두 번 보내지 않는다).
 --    고른 뒤 회원이 처음 받아 기한·종류가 바뀌었으면 0줄이다(새 기한은 그 기한의 차례에 다시 고른다).
 CREATE OR REPLACE FUNCTION public.claim_market_download_reminders(p_order_ids uuid[], p_kind text, p_expires_at timestamp with time zone)
@@ -6193,7 +6127,7 @@ AS $fn_claim_market_download_reminders$
   RETURNING o.id
 $fn_claim_market_download_reminders$;
 
--- 2-5. 풀기: 알림을 넣지 못했을 때 잡은 것을 되돌린다(잡은 기한 그대로일 때만). 다음 실행이 다시 고른다. 푼 줄 수를 돌려준다.
+-- 2-4. 풀기: 알림을 넣지 못했을 때 잡은 것을 되돌린다(잡은 기한 그대로일 때만). 다음 실행이 다시 고른다. 푼 줄 수를 돌려준다.
 CREATE OR REPLACE FUNCTION public.release_market_download_reminders(p_order_ids uuid[], p_expires_at timestamp with time zone)
  RETURNS integer
  LANGUAGE sql
@@ -6210,11 +6144,10 @@ AS $fn_release_market_download_reminders$
 $fn_release_market_download_reminders$;
 
 REVOKE ALL ON FUNCTION public.market_download_reminder_days_before() FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.market_download_order_has_unreceived(uuid) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.market_download_reminder_candidates(text[], integer) FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.market_download_reminder_candidates(text[], integer, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.claim_market_download_reminders(uuid[], text, timestamptz) FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.release_market_download_reminders(uuid[], timestamptz) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.market_download_reminder_candidates(text[], integer) TO service_role;
+GRANT EXECUTE ON FUNCTION public.market_download_reminder_candidates(text[], integer, uuid[]) TO service_role;
 GRANT EXECUTE ON FUNCTION public.claim_market_download_reminders(uuid[], text, timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.release_market_download_reminders(uuid[], timestamptz) TO service_role;
 
@@ -6341,14 +6274,12 @@ DECLARE
   v_md5 text[][] := ARRAY[
     ARRAY['public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'],
     ARRAY['public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'],
-    ARRAY['public.market_download_order_has_unreceived(uuid)', '2a753b7376d65d5f3562d10b49db7488'],
-    ARRAY['public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'],
+    ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'],
     ARRAY['public.claim_market_download_reminders(uuid[],text,timestamp with time zone)', 'b79db41185b6aeaeac10f540ef37f223'],
     ARRAY['public.release_market_download_reminders(uuid[],timestamp with time zone)', 'f6a96f65d114fd4dafb2d7cb092fcc14']
   ];
   v_same text[][] := ARRAY[
-    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d'],
-    ARRAY['public.market_bundle_refund_state(uuid)', 'c072455156280b1aa9631a9c78161a7a']
+    ARRAY['public.market_refund_deadline(timestamp with time zone,integer)', 'c84efdd69d9bdb2e8562945e47cf885d']
   ];
   v_fn text;
   v_value jsonb;
@@ -6372,7 +6303,7 @@ BEGIN
     END IF;
   END LOOP;
   -- 권한: 고르기·잡기·풀기는 SECURITY DEFINER + search_path 고정, service_role 만
-  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_candidates(text[],integer)',
+  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])',
                               'public.claim_market_download_reminders(uuid[],text,timestamp with time zone)',
                               'public.release_market_download_reminders(uuid[],timestamp with time zone)'] LOOP
     IF (SELECT p.prosecdef FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn)) IS NOT TRUE
@@ -6384,9 +6315,8 @@ BEGIN
       RAISE EXCEPTION 'VERIFY: % must be SECURITY DEFINER, service_role only', v_fn;
     END IF;
   END LOOP;
-  -- 내부용 셋: search_path 고정, API 역할 실행 권한 없음
-  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()', 'public.market_download_order_has_unreceived(uuid)',
-                              'public.member_notification_texts_problem(jsonb)'] LOOP
+  -- 내부용 둘: search_path 고정, API 역할 실행 권한 없음
+  FOREACH v_fn IN ARRAY ARRAY['public.market_download_reminder_days_before()', 'public.member_notification_texts_problem(jsonb)'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(v_fn) AND 'search_path=public, pg_temp' = ANY (p.proconfig))
        OR has_function_privilege('service_role', v_fn, 'EXECUTE') OR has_function_privilege('anon', v_fn, 'EXECUTE')
        OR has_function_privilege('authenticated', v_fn, 'EXECUTE')
@@ -6525,10 +6455,9 @@ BEGIN
     v_log := v_log || pg_temp.ensure(NOT EXISTS (SELECT 1 FROM (VALUES
         ('public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'),
         ('public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'),
-        ('public.market_download_order_has_unreceived(uuid)', '2a753b7376d65d5f3562d10b49db7488'),
-        ('public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'),
+        ('public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'),
         ('public.claim_market_download_reminders(uuid[],text,timestamp with time zone)', 'b79db41185b6aeaeac10f540ef37f223'),
-        ('public.release_market_download_reminders(uuid[],timestamp with time zone)', 'f6a96f65d114fd4dafb2d7cb092fcc14')) x(sig, md5) WHERE pg_temp.md5_of(x.sig) <> x.md5), 'E0', '새 함수 5개·다시 정의한 알림 문구 검사 함수의 지문');
+        ('public.release_market_download_reminders(uuid[],timestamp with time zone)', 'f6a96f65d114fd4dafb2d7cb092fcc14')) x(sig, md5) WHERE pg_temp.md5_of(x.sig) <> x.md5), 'E0', '새 함수 4개·다시 정의한 알림 문구 검사 함수의 지문');
     v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.market_purchase_orders WHERE download_reminded_expires_at IS NOT NULL) = 0, 'E0', '기존 주문의 알린 기한은 모두 비어 있음');
     v_log := v_log || pg_temp.ensure(public.member_notification_texts_problem(pg_temp.texts()) IS NULL AND md5(pg_temp.texts()::text) = pg_temp.ctx('texts_before'), 'E0',
       '지금 저장된 알림 문구 값은 그대로이고 새 검사를 통과');
@@ -6541,14 +6470,13 @@ BEGIN
       AND public.member_notification_texts_problem(jsonb_set(pg_temp.texts(), '{kinds,marketDownloadHoldExpiring}', v_p || '{"title": ""}')) = 'kinds.marketDownloadHoldExpiring.title', 'E0',
       '모르는 종류·있던 종류 빼기·새 종류의 빠진 칸·빈 제목은 거절');
     SET LOCAL ROLE service_role;
-    v_r := pg_temp.try_json($q$SELECT to_jsonb(count(*)) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 10)$q$);
+    v_r := pg_temp.try_json($q$SELECT to_jsonb(count(*)) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 10, '{}')$q$);
     v_j := to_jsonb(ARRAY[pg_temp.try_sql('SELECT public.market_download_reminder_days_before()'),
-                          pg_temp.try_sql($q$SELECT public.market_download_order_has_unreceived('00000000-0000-4000-8000-000000000000')$q$),
                           pg_temp.try_sql($q$SELECT public.member_notification_texts_problem('{}'::jsonb)$q$)]);
     RESET ROLE;
     v_log := v_log || pg_temp.expect(v_r, 'OK 0', 'E0', '[service_role] 알림 설정 행이 없으면 고르기 함수는 0줄(오류 없음)');
-    v_log := v_log || pg_temp.ensure((v_j ->> 0) LIKE 'ERR permission denied%' AND (v_j ->> 1) LIKE 'ERR permission denied%' AND (v_j ->> 2) LIKE 'ERR permission denied%', 'E0',
-      '[service_role] 내부용 함수 셋은 직접 부를 수 없다: ' || v_j::text);
+    v_log := v_log || pg_temp.ensure((v_j ->> 0) LIKE 'ERR permission denied%' AND (v_j ->> 1) LIKE 'ERR permission denied%', 'E0',
+      '[service_role] 내부용 함수 둘은 직접 부를 수 없다: ' || v_j::text);
     RAISE EXCEPTION 'RH_ISOLATE';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'RH_ISOLATE' THEN
@@ -6602,12 +6530,12 @@ BEGIN
       '가짜 주문의 마지막 날: 내일·오늘·어제·모레');
     SET LOCAL ROLE service_role;
     v_r := pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (%s)))$q$, v_ids));
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (%s)))$q$, v_ids));
     v_j := to_jsonb(ARRAY[
       pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (%s)))$q$, v_ids)),
-      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 1)))$q$)),
-      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 0)))$q$))]);
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (%s)))$q$, v_ids)),
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 1, '{}')))$q$)),
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 0, '{}')))$q$))]);
     RESET ROLE;
     v_log := v_log || pg_temp.expect(v_r, format('OK "%s:marketDownloadHoldExpiring,%s:marketDownloadHoldExpiring"', v_o4, v_o1), 'E1',
       '[service_role] 고르기: 마지막 날이 오늘(하루 빠진 실행의 뒤늦은 알림)·내일인 주문만, 기한이 이른 것부터. 모레·이미 지난 기한·권리 없는 주문은 빠짐');
@@ -6617,13 +6545,13 @@ BEGIN
     -- 환불 심사 중인 주문은 빠지고, 거부되면 기한이 늦춰져 창 밖으로 나간다(새 기한의 차례에 다시 고른다)
     v_q1 := pg_temp.fake_request(v_o1, now() - interval '1 hour');
     v_r := pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (%s)))$q$, v_ids));
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (%s)))$q$, v_ids));
     v_log := v_log || pg_temp.expect(v_r, format('OK "%s:marketDownloadHoldExpiring"', v_o4), 'E1', '환불 심사 중인 주문은 고르지 않는다');
     v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.reject_sql(v_q1)), 'OK', 'E1', '환불 거부(TS 가 하는 UPDATE 꼴)');
     v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o1)).download_expires_at = pg_temp.deadline(now(), 7) AND (pg_temp.ord(v_o1)).download_reminded_expires_at IS NULL, 'E1',
       '거부 뒤 기한이 늦춰짐(거부된 날부터 7일) — 알린 기한은 그대로 비어 있어 새 기한의 차례에 고른다');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (%s)))$q$, v_ids)),
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (%s)))$q$, v_ids)),
       format('OK "%s:marketDownloadHoldExpiring"', v_o4), 'E1', '늦춰진 주문은 아직 창 밖');
 
     -- 잡기: 고를 때 본 기한·종류가 그대로인 주문만, 한 번만. 28번 가드 트리거는 이 UPDATE 를 막지 않는다
@@ -6642,7 +6570,7 @@ BEGIN
     v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o4)).download_reminded_expires_at = v_t AND (pg_temp.ord(v_o4)).download_expires_at = v_t
       AND (pg_temp.ord(v_o2)).download_reminded_expires_at IS NULL, 'E1', '잡은 주문에만 알린 기한이 적히고 기한은 그대로');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (%s)))$q$, v_ids)), 'OK ""', 'E1',
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (%s)))$q$, v_ids)), 'OK ""', 'E1',
       '잡은 주문은 다시 고르지 않는다(같은 기한에 두 번 보내지 않는다)');
     -- 풀기: 잡은 기한 그대로일 때만
     SET LOCAL ROLE service_role;
@@ -6653,7 +6581,7 @@ BEGIN
     RESET ROLE;
     v_log := v_log || pg_temp.ensure((v_j ->> 0) = 'OK 0' AND (v_j ->> 1) = 'OK 1' AND (v_j ->> 2) = 'OK 0', 'E1', '[service_role] 풀기: 기한이 다르면 0, 맞으면 1, 두 번째는 0');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (%s)))$q$, v_ids)),
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (%s)))$q$, v_ids)),
       format('OK "%s:marketDownloadHoldExpiring"', v_o4), 'E1', '푼 주문은 다시 고른다(보내지 못한 알림의 다음 차례)');
 
     -- 기한이 바뀌면 새 기한에 다시 한 번: 받기 전 알림을 보낸 패키지 주문(받은 뒤 일수 1 — 시험용 값)을 처음 받으면 기한이 내일로 다시 찍힌다
@@ -6666,30 +6594,40 @@ BEGIN
     v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o2)).download_expires_at = pg_temp.deadline(now(), 1) AND (pg_temp.ord(v_o2)).download_reminded_expires_at = v_t, 'E1',
       '기한이 받은 날 기준으로 다시 찍히고 알린 기한은 옛 기한 그대로');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o2)),
-      format('OK "%s:marketDownloadAfterExpiring"', v_o2), 'E1', '새 기한으로 다시 고른다(받은 뒤 알림 — 구성 기록이 없는 패키지는 판정할 수 없어 보내는 쪽)');
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o2)),
+      format('OK "%s:marketDownloadAfterExpiring"', v_o2), 'E1', '새 기한으로 다시 고른다(받은 뒤 알림 — 남은 파일 판정은 route 몫)');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb(ARRAY(SELECT public.claim_market_download_reminders(ARRAY[%L]::uuid[], 'marketDownloadHoldExpiring', %L)))$q$, v_o2,
       (pg_temp.ord(v_o2)).download_expires_at)), 'OK []', 'E1', '고른 뒤 처음 받아 종류가 바뀐 주문은 옛 종류로 잡히지 않는다');
-    -- 받은 뒤: 개별 자료 주문은 받은 기록이 있으면 받은 자료다(환불 판정과 같은 규칙) — 남은 것이 없어 보내지 않는다
+    -- 받은 뒤: 고르기 함수는 받은 뒤 주문을 기한으로만 고른다(아직 받지 않은 파일이 남았는지는 route 가 파일 단위로 판정한다 — 계획 11-4).
+    --   route 가 '다 받음'으로 판정해 넘긴 주문(p_skip_order_ids)은 빼고, 알린 기한은 적지 않는다
     v_o3 := pg_temp.fake_order(v_u, 'subproduct', now() - interval '7 days', 7, 7, 1);
     v_e2 := pg_temp.active_ent(v_o3, 2);
     v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.download_sql(v_o3, v_e2, now())), 'OK', 'E1', '개별 자료 주문을 처음 받음');
     v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o3)).download_expires_at = pg_temp.deadline(now(), 1), 'E1', '그 주문의 마지막 날은 내일(창 안)');
-    v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o3)), 'OK ""', 'E1',
-      '다 받은 주문에는 받은 뒤 알림을 보내지 않는다');
+    SET LOCAL ROLE service_role;
+    v_j := to_jsonb(ARRAY[
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o3)),
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, ARRAY[%L]::uuid[]) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o3, v_o3)),
+      pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, NULL) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o3))]);
+    RESET ROLE;
+    v_log := v_log || pg_temp.ensure((v_j ->> 0) = format('OK "%s:marketDownloadAfterExpiring"', v_o3) AND (v_j ->> 1) = 'OK ""'
+      AND (v_j ->> 2) = format('OK "%s:marketDownloadAfterExpiring"', v_o3) AND (pg_temp.ord(v_o3)).download_reminded_expires_at IS NULL, 'E1',
+      '[service_role] 받은 뒤 주문은 고르고, 넘겨받은 주문은 빼며(NULL 은 빈 목록), 알린 기한은 비어 있다: ' || v_j::text);
     -- 기한 없는 주문(시행 전 구매)
     v_o5 := pg_temp.fake_order(v_a, 'subproduct', now() - interval '6 days', 30, NULL, NULL);
     PERFORM pg_temp.active_ent(v_o5, 3);
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o5)), 'OK ""', 'E1',
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o5)), 'OK ""', 'E1',
       '기한 없는 주문은 고르지 않는다');
     -- 며칠 전 값을 지우면(끄기) 아무것도 고르지 않는다. 값이 틀려도 같다
     UPDATE public.system_settings SET value = '{"daysBefore": 0}' WHERE key = 'market_download_reminder';
     v_log := v_log || pg_temp.ensure(public.market_download_reminder_days_before() IS NULL
-      AND (SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50)) = 0, 'E1', '며칠 전 값이 틀리면(0) 아무것도 고르지 않는다');
+      AND (SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}')) = 0, 'E1', '며칠 전 값이 틀리면(0) 아무것도 고르지 않는다');
     DELETE FROM public.system_settings WHERE key = 'market_download_reminder';
-    v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50)) = 0, 'E1', '설정 행이 없으면 아무것도 고르지 않는다');
+    v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}')) = 0, 'E1', '설정 행이 없으면 아무것도 고르지 않는다');
     RAISE EXCEPTION 'RH_ISOLATE';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'RH_ISOLATE' THEN
@@ -6756,7 +6694,7 @@ BEGIN
     v_o1 := pg_temp.fake_order(v_u, 'subproduct', now() - interval '6 days', 7, 7, 7);
     PERFORM pg_temp.active_ent(v_o1, 1);
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o1)),
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o1)),
       format('OK "%s:marketDownloadHoldExpiring"', v_o1), 'E2', '스크립트가 넣은 값으로 고르기가 돈다');
     v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.ctx('src_reminder_off')), 'OK', 'E2', '끄기 스크립트의 알림 블록');
     v_p2 := pg_temp.texts();
@@ -6764,7 +6702,7 @@ BEGIN
       AND public.member_notification_texts_problem(v_p2) IS NULL AND (v_p2 - 'revision') = (v_p - 'revision')
       AND (v_p2 ->> 'revision')::integer = (v_p ->> 'revision')::integer + 2, 'E2', '끈 뒤: 설정 행·알림 글 두 종류가 없고 나머지는 켜기 전과 같다(revision 만 +2)');
     v_log := v_log || pg_temp.expect(pg_temp.try_json(format($q$SELECT to_jsonb((SELECT coalesce(string_agg(c.order_id::text || ':' || c.kind, ',' ORDER BY c.expires_at, c.order_id), '')
-        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o1)), 'OK ""', 'E2',
+        FROM public.market_download_reminder_candidates(ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 50, '{}'::uuid[]) c WHERE c.order_id = ANY (ARRAY[%L]::uuid[])))$q$, v_o1)), 'OK ""', 'E2',
       '끈 뒤에는 기한이 찍힌 주문이 있어도 고르지 않는다(보내지 않는다)');
     v_log := v_log || pg_temp.ensure((SELECT count(*) FROM public.admin_audit_log WHERE action = 'member_notification_texts_update' AND details ->> 'bundle' = 'bundle28_reminder_off'
       AND details #>> '{changes,0,before}' IS NOT NULL) = 1, 'E2', '작업 기록 1건(지운 글이 남는다)');
@@ -6776,7 +6714,7 @@ BEGIN
     v_log := v_log || pg_temp.ensure((SELECT count(*) FROM cron.job j WHERE j.jobname = 'market-download-reminder-daily') = 0, 'E2', '작업 0건');
     v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.ctx('src_reminder_down')), 'OK', 'E2', '알림 틀 down');
     v_log := v_log || pg_temp.ensure(pg_temp.md5_of('public.member_notification_texts_problem(jsonb)') = 'a4da56aadb20f668d99e5bf3121ad0e1'
-      AND pg_temp.md5_of('public.market_download_reminder_candidates(text[],integer)') = 'missing'
+      AND pg_temp.md5_of('public.market_download_reminder_candidates(text[],integer,uuid[])') = 'missing'
       AND public.member_notification_texts_problem(pg_temp.texts()) IS NULL
       AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'market_purchase_orders' AND column_name = 'download_reminded_expires_at'), 'E2',
       '알림 문구 검사가 16번 값으로 돌아가고 새 함수는 지워지며 열은 남는다');

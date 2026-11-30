@@ -30,6 +30,23 @@ export function isMarketDownloadFileBlocked(file: MarketDownloadPeriodFile): boo
   return Boolean(file.pendingRefundBlocked || file.downloadExpired)
 }
 
+// 자료 보관함의 받기 버튼 목록(받은 뒤 알림도 이 목록으로 '아직 받지 않은 파일'을 센다 — market-download-reminders-server.ts).
+// 문제(PDF)의 PDF와 문제(HWP)에 포함된 PDF는 동일 내용이므로, 전자가 있으면 후자를 숨긴다.
+// categorySlug가 null이면(매핑 실패) 숨기지 않는 방향으로만 퇴화한다(fail-safe).
+// 단, 전자가 모두 받을 수 없고(환불 심사 중·다운로드 기간 종료) 후자 중 받을 수 있는 것이 있으면 반대로 전자를 숨긴다(받을 수 있는 쪽을 남긴다).
+export function dedupeQuestionPdfFiles<T extends MarketDownloadPeriodFile & { categorySlug: string | null; fileTypeCode: string }>(files: T[]): T[] {
+  const isPdfOf = (file: T, slug: string) => (
+    file.categorySlug === slug && file.fileTypeCode.toLowerCase() === 'pdf'
+  )
+  const questionPdfPdfs = files.filter((file) => isPdfOf(file, 'question_pdf'))
+  if (questionPdfPdfs.length === 0) return files
+  const hiddenSlug = questionPdfPdfs.every((file) => isMarketDownloadFileBlocked(file)) &&
+    files.some((file) => isPdfOf(file, 'question_hwp') && !isMarketDownloadFileBlocked(file))
+    ? 'question_pdf'
+    : 'question_hwp'
+  return files.filter((file) => !isPdfOf(file, hiddenSlug))
+}
+
 export interface MarketDownloadPeriodLine {
   key: string
   // hold = 받기 전(보관 기한), redownload = 받은 뒤(다시 받는 기한), unlimited = 기한 없는 주문

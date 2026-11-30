@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { load } from './helpers/market-images-harness.mjs'
 
 // docs/library-list-row-plan.md 4절: 자료 보관함 한 줄 행(썸네일 + 상품명 + 버튼)
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -104,14 +105,10 @@ test('환불 심사 중에도 다른 주문의 권한으로 받을 수 있는 �
 })
 
 test('같은 문제 PDF가 두 구성에 있을 때는 받을 수 있는 쪽을 남긴다', () => {
-  // 화면 파일의 함수 본문을 꺼내 실행한다(타입 표기만 걷어 낸다).
-  const start = view.indexOf('function dedupeQuestionPdfFiles(')
-  const end = view.indexOf('\n}\n', start) + 3
-  const source = view.slice(start, end)
-    .replace("files: MarketLibraryRow['v2DownloadFiles']", 'files')
-    .replace("file: MarketLibraryRow['v2DownloadFiles'][number], slug: string", 'file, slug')
-    .replace("(file: MarketLibraryRow['v2DownloadFiles'][number]) =>", '(file) =>')
-  const dedupe = new Function(`${source}; return dedupeQuestionPdfFiles`)()
+  // 28번: 받은 뒤 알림도 같은 목록을 보므로 함수는 순수 모듈(market-download-period-view.ts)에 있고, 화면은 그것을 가져다 쓴다. 그 모듈을 실행한다.
+  assert.match(view, /import \{ buildMarketDownloadPeriodLines, dedupeQuestionPdfFiles, isMarketDownloadFileBlocked \} from '@\/lib\/market-download-period-view'/)
+  assert.match(view, /const visibleV2Files = dedupeQuestionPdfFiles\(row\.v2DownloadFiles\)/)
+  const { dedupeQuestionPdfFiles: dedupe } = load('src/lib/market-download-period-view.ts', { '@/lib/market-purchase-policy': load('src/lib/market-purchase-policy.ts') })
   const file = (id, categorySlug, fileTypeCode, pendingRefundBlocked = false, downloadExpired = false) => ({ id, categorySlug, fileTypeCode, pendingRefundBlocked, downloadExpired })
   const ids = (files) => dedupe(files).map((entry) => entry.id)
 

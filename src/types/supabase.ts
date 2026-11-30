@@ -6205,7 +6205,7 @@ export type Database = {
         Returns: Json
       }
       market_download_reminder_candidates: {
-        Args: { p_kinds: string[]; p_limit: number }
+        Args: { p_kinds: string[]; p_limit: number; p_skip_order_ids: string[] }
         Returns: {
           expires_at: string
           kind: string

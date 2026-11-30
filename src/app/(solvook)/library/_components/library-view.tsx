@@ -23,7 +23,8 @@ import { getMarketDownloadButtonLabels } from '@/lib/market-download-label'
 import type { WorkspaceSubject } from '@/lib/workspace-subject'
 import type { MarketItemFacetKey } from '@/lib/market-item-options'
 import type { MarketPurchaseExtraTexts } from '@/lib/market-purchase-policy'
-import { buildMarketDownloadPeriodLines, isMarketDownloadFileBlocked } from '@/lib/market-download-period-view'
+// 같은 문제 PDF 숨기기(dedupeQuestionPdfFiles)는 받은 뒤 알림의 판정도 쓰므로 순수 모듈에 있다(화면과 알림이 같은 목록을 본다).
+import { buildMarketDownloadPeriodLines, dedupeQuestionPdfFiles, isMarketDownloadFileBlocked } from '@/lib/market-download-period-view'
 import { MarketDownloadExpiredBadge, MarketDownloadPeriodLines } from '@/components/market/market-download-period-lines'
 import { useMarketFirstDownloadConfirm } from '@/components/market/market-first-download-confirm-dialog'
 
@@ -45,24 +46,6 @@ interface LibraryViewProps {
 
 type SortOption = 'latest' | 'name'
 type RefundTarget = MarketLibraryRow['refundTargets'][number]
-
-// 문제(PDF)의 PDF와 문제(HWP)에 포함된 PDF는 동일 내용이므로, 전자가 있으면 후자를 숨긴다.
-// categorySlug가 null이면(매핑 실패) 숨기지 않는 방향으로만 퇴화한다(fail-safe).
-// 단, 전자가 모두 받을 수 없고(환불 심사 중·다운로드 기간 종료) 후자 중 받을 수 있는 것이 있으면 반대로 전자를 숨긴다(받을 수 있는 쪽을 남긴다).
-function dedupeQuestionPdfFiles(files: MarketLibraryRow['v2DownloadFiles']) {
-  const isPdfOf = (file: MarketLibraryRow['v2DownloadFiles'][number], slug: string) => (
-    file.categorySlug === slug && file.fileTypeCode.toLowerCase() === 'pdf'
-  )
-  // 받을 수 없는 파일: 환불 심사 중이거나 다운로드 기간이 끝남(isMarketDownloadFileBlocked 와 같은 규칙)
-  const blocked = (file: MarketLibraryRow['v2DownloadFiles'][number]) => Boolean(file.pendingRefundBlocked || file.downloadExpired)
-  const questionPdfPdfs = files.filter((file) => isPdfOf(file, 'question_pdf'))
-  if (questionPdfPdfs.length === 0) return files
-  const hiddenSlug = questionPdfPdfs.every((file) => blocked(file)) &&
-    files.some((file) => isPdfOf(file, 'question_hwp') && !blocked(file))
-    ? 'question_pdf'
-    : 'question_hwp'
-  return files.filter((file) => !isPdfOf(file, hiddenSlug))
-}
 
 const SUBJECT_TABS: { value: WorkspaceSubject; label: string }[] = [
   { value: 'english', label: '영어' },

@@ -22,7 +22,7 @@
 -- 되돌리기: supabase/scripts/20261228_bundle28_periods_off.sql(끄기). 이미 주문에 찍힌 값은 되돌리지 않는다.
 -- 기한 하루 전 알림(계획 11절): 두 번째 DO 블록이 같은 거래에서 알림 설정 행과 알림 글 두 종류를 넣는다. 예약 실행(20261228110000)이 걸려 있지 않으면
 --   거기서 멈추고 기간 켜기도 함께 되돌려진다. 그래서 이 스크립트 앞 순서에 '알림 틀 20261228101000 적용 → 코드 배포 → 예약 실행 20261228110000'이 더 있다.
---   두 번째 블록은 알림 함수 6개와 record_admin_audit 의 md5 가 28번 값일 때만 돈다(끄기 스크립트도 같다). 뒤 묶음이 이 함수들을 다시 정의하면
+--   두 번째 블록은 알림 함수 5개와 record_admin_audit 의 md5 가 28번 값일 때만 돈다(끄기 스크립트도 같다). 뒤 묶음이 이 함수들을 다시 정의하면
 --   두 스크립트의 c_functions 목록을 함께 고친다 — 고치지 않으면 끄기 스크립트 전체(기간 끄기 포함)가 멈춘다.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -285,7 +285,7 @@ $bundle28_periods_on$;
 
 -- 기한 하루 전 알림(계획 11절 — 대표 결정 2026-11-30 "하루전에 알람을 줘"): 위의 기간 켜기와 같은 거래에서 함께 켠다.
 --   여기서 멈추면 위에서 켠 기간도 함께 되돌려진다(알림 없이 기간만 켜지지 않는다).
--- 사전 검사: 알림 틀(20261228101000)의 함수 6개가 그 파일의 값, 예약 실행(20261228110000)이 걸려 있고 켜져 있음, 알림 설정 행·알림 글 두 종류가 아직 없음.
+-- 사전 검사: 알림 틀(20261228101000)의 함수 5개가 그 파일의 값, 예약 실행(20261228110000)이 걸려 있고 켜져 있음, 알림 설정 행·알림 글 두 종류가 아직 없음.
 -- 넣는 값: 설정 행 market_download_reminder(며칠 전에 알릴지), 알림 문구 member_notification_texts 의 두 종류(글은 초안 — 시행 뒤 대표가 관리자 '알림' 화면에서
 --   고치고 끌 수 있다), revision +1. 옛 코드(28번 전)는 종류 키가 더 있으면 알림 문구 전체를 읽지 못한다 — 위 블록의 c_deployed_commit 확인이 이 블록에도 걸린다.
 -- 작업 기록: member_notification_texts_update(bundle 'bundle28_reminder_on').
@@ -311,8 +311,7 @@ DECLARE
   c_functions constant text[][] := ARRAY[
     ARRAY['public.member_notification_texts_problem(jsonb)', 'c310527f7d137dbb2117ac49f897d547'],
     ARRAY['public.market_download_reminder_days_before()', '56db9cb3867f046720755a939e66eeec'],
-    ARRAY['public.market_download_order_has_unreceived(uuid)', '2a753b7376d65d5f3562d10b49db7488'],
-    ARRAY['public.market_download_reminder_candidates(text[],integer)', '1ebe704a708e6bca0037eb3dc92e9691'],
+    ARRAY['public.market_download_reminder_candidates(text[],integer,uuid[])', 'ca28de66988897d4a327d5bb71cc72a4'],
     ARRAY['public.claim_market_download_reminders(uuid[],text,timestamp with time zone)', 'b79db41185b6aeaeac10f540ef37f223'],
     ARRAY['public.release_market_download_reminders(uuid[],timestamp with time zone)', 'f6a96f65d114fd4dafb2d7cb092fcc14'],
     ARRAY['public.record_admin_audit(uuid,text,text,text,uuid,integer,text,jsonb,text)', 'a42b474d9d95753ffba5041acb0c1c77']
@@ -390,7 +389,7 @@ BEGIN
     RAISE EXCEPTION 'VERIFY: member_notification_texts (only the two kinds and revision may change)';
   END IF;
   -- 고르기 함수가 지금 값으로 돈다(오류 없이 끝나야 한다)
-  PERFORM count(*) FROM public.market_download_reminder_candidates(ARRAY(SELECT jsonb_object_keys(c_kinds)), 1);
+  PERFORM count(*) FROM public.market_download_reminder_candidates(ARRAY(SELECT jsonb_object_keys(c_kinds)), 1, '{}');
   IF (SELECT count(*) FROM public.admin_audit_log WHERE action = 'member_notification_texts_update' AND details ->> 'bundle' = 'bundle28_reminder_on'
        AND (details ->> 'saved_at')::timestamptz >= v_started) <> 1 THEN
     RAISE EXCEPTION 'VERIFY: audit row';
