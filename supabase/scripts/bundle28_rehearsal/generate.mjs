@@ -42,6 +42,8 @@ export const SOURCES = {
   reminderDown: 'supabase/rollback/20261228101000_market_download_reminder_down.sql',
   reminderCron: 'supabase/migrations/20261228110000_market_download_reminder_cron.sql',
   reminderCronDown: 'supabase/rollback/20261228110000_market_download_reminder_cron_down.sql',
+  // 약관 즉시 개정(계획 16절) — F 파일만 쓴다(마이그레이션 사본은 싣지 않는다)
+  termsImmediate: 'supabase/scripts/20261201_bundle28_terms_immediate.sql',
 }
 export const SCRIPT_TAGS = { prepare: 'bundle28_prepare', periodsOn: 'bundle28_periods_on', periodsOff: 'bundle28_periods_off', bulkExtend: 'bundle28_bulk_extend' }
 // 시행·끄기 스크립트의 두 번째 DO 블록(기한 하루 전 알림 — E 파일만 쓴다)
@@ -109,8 +111,9 @@ export function pinnedFunctions() {
 }
 
 // ── 공통 머리: 임시 표·도우미(거래 안에서만 산다) ─────────────────────────────────────────────────────────────
-function prelude({ title, when }) {
-  const sources = read
+// 공통 머리는 세 조각이다: 거래·시간 제한·임시 표(preludeHead), 도우미 함수(PRELUDE_HELPERS), 28번 원본 사본(prelude 끝의 ctx_set 줄).
+//   F(약관 즉시 개정)는 마이그레이션 사본을 싣지 않으므로 앞의 두 조각만 쓴다. A~E·P 의 결과 글은 나누기 전과 같다.
+function preludeHead({ title, when }) {
   return `-- 28번 묶음 리허설: ${title}
 -- 생성 파일(손으로 고치지 않는다): node supabase/scripts/bundle28_rehearsal/generate.mjs 가 원본에서 만든다.
 -- 실행: supabase db query --remote --yes -o json --file supabase/scripts/bundle28_rehearsal/<이 파일> (COMMIT 없음, 마지막 SELECT 가 결과)
@@ -123,7 +126,9 @@ CREATE TEMP TABLE _rh_log (n serial PRIMARY KEY, test text NOT NULL, msg text NO
 CREATE TEMP TABLE _rh_ctx (k text PRIMARY KEY, v text) ON COMMIT DROP;
 GRANT ALL ON _rh_log, _rh_ctx TO PUBLIC;
 GRANT USAGE ON SEQUENCE _rh_log_n_seq TO PUBLIC;
-
+`
+}
+const PRELUDE_HELPERS = `
 CREATE FUNCTION pg_temp.ctx_set(p_k text, p_v text) RETURNS void LANGUAGE sql AS $f$
   INSERT INTO _rh_ctx (k, v) VALUES (p_k, p_v) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v
 $f$;
@@ -291,7 +296,10 @@ EXCEPTION WHEN OTHERS THEN
   RETURN 'ERR ' || left(SQLERRM, 300);
 END $f$;
 
-SELECT pg_temp.ctx_set('src_migration', ${dollar('rh_src_migration', migrationCopy())});
+`
+function prelude({ title, when }) {
+  const sources = read
+  return preludeHead({ title, when }) + PRELUDE_HELPERS + `SELECT pg_temp.ctx_set('src_migration', ${dollar('rh_src_migration', migrationCopy())});
 SELECT pg_temp.ctx_set('src_down', ${dollar('rh_src_down', downCopy())});
 SELECT pg_temp.ctx_set('src_prepare', ${dollar('rh_src_prepare', extractDoBlock(sources(SOURCES.prepare), SCRIPT_TAGS.prepare, 'prepare'))});
 SELECT pg_temp.ctx_set('src_on', ${dollar('rh_src_on', extractDoBlock(sources(SOURCES.periodsOn), SCRIPT_TAGS.periodsOn, 'periods on'))});
@@ -1337,6 +1345,137 @@ SELECT pg_temp.ctx_set('src_reminder_off', ${dollar('rh_src_reminder_off', extra
   return content
 }
 
+// ── F: 약관 즉시 개정(계획 16-1·16-2 의 9·16-5 의 3·4) — 스크립트 A → 시행 스크립트(두 블록)를 한 거래에서 실제 파일 그대로 돌리고 판정한 뒤 ROLLBACK ─────
+// 28번 DB 는 운영에 이미 적용돼 있어 마이그레이션 사본을 싣지 않는다(공통 머리의 사본 줄도 싣지 않는다). 싣는 블록은 셋이다:
+//   A 의 $bundle28_terms_immediate$, 시행 스크립트의 $bundle28_periods_on$·$bundle28_reminder_on$. 실행 직전 채움 상수만 바꿔 넣는다.
+// 시행일 상수는 고정 날짜가 아니라 실행하는 한국 날짜를 내는 식으로 바꿔 넣는다(날짜가 바뀌어도 파일이 낡지 않고, 자정을 넘겨 돌려도 멈추지 않는다).
+// 표 잠금은 없다(행 단위). 다만 save_signup_consent_item 의 배타 잠금 때문에 ROLLBACK 까지 회원의 동의 제출이 잠깐 기다릴 수 있다.
+export const TERMS_SCRIPT_TAG = 'bundle28_terms_immediate'
+// A 의 '실행 직전 채움' 줄(c_mode 는 SCRIPT_LINES.mode 와 같은 줄이다). 준비·시행·끄기·일괄 연장 스크립트의 줄 목록(SCRIPT_LINES)과 따로 둔다.
+export const TERMS_SCRIPT_LINES = {
+  effectiveDate: 'c_effective_date constant date := NULL;',
+  ownerInstruction: 'c_owner_instruction constant text := NULL;',
+}
+// 시행 값(7·7·7)의 자료 동의 지문 — TS 고정 벡터(tests/bundle28-download-period-db-contract.test.mjs 의 fingerprintOf 단언)와 같은 값이어야 한다(계약 시험이 대조한다)
+export const LAUNCH_FINGERPRINT = '48fdcb09ae00c7f16b46361ffe332154bd19a4c31a1e8a5172d550122979a9f1'
+export const TERMS_FILE = 'f_terms_immediate.sql'
+const TERMS_PAIRS = `${sqlString(SCRIPT_LINES.mode)}, 'c_mode constant text := ''apply'';', `
+  + `${sqlString(TERMS_SCRIPT_LINES.effectiveDate)}, 'c_effective_date constant date := (now() AT TIME ZONE ''Asia/Seoul'')::date;', `
+  + `${sqlString(TERMS_SCRIPT_LINES.ownerInstruction)}, 'c_owner_instruction constant text := ''rh28 리허설 — 대표 지시 원문 자리'';'`
+// 회원·설정의 '흔적' 묶음: 경우 밖에서 이 값이 바뀌지 않아야 한다(사본 표의 일련번호가 건너뛴 것은 흔적으로 세지 않는다 — 시퀀스는 ROLLBACK 으로 돌아가지 않는다)
+const TERMS_STATE = `concat_ws('|',
+      (SELECT md5(value::text) FROM public.system_settings WHERE key = 'site_footer_content'),
+      (SELECT md5(value::text) FROM public.system_settings WHERE key = 'market_purchase_policy'),
+      (SELECT md5(value::text) FROM public.system_settings WHERE key = 'pricing_page_content'),
+      (SELECT md5(value::text) FROM public.system_settings WHERE key = 'member_suspension_policy'),
+      (SELECT md5(value::text) FROM public.system_settings WHERE key = 'signup_consent_texts'),
+      (SELECT md5(value::text) FROM public.system_settings WHERE key = 'member_notification_texts'),
+      (SELECT count(*) FROM public.system_settings WHERE key = 'market_download_reminder'),
+      (SELECT string_agg(i.key || ' v' || i.version || ' ' || md5(i.content), ',' ORDER BY i.key) FROM public.signup_consent_items i),
+      (SELECT count(*) FROM public.signup_consent_item_versions),
+      (SELECT count(*) FROM public.policy_document_snapshots),
+      (SELECT md5(string_agg(t.id::text || t.revision || md5(t.body), ',' ORDER BY t.id)) FROM public.support_reply_templates t),
+      (SELECT md5(string_agg(o.id::text || coalesce(o.refund_period_days, 0) || coalesce(o.download_hold_days, 0) || coalesce(o.download_after_days, 0)
+              || coalesce(o.download_expires_at::text, '-'), ',' ORDER BY o.id)) FROM public.market_purchase_orders o),
+      (SELECT count(*) FROM public.market_purchase_notice_acks),
+      (SELECT count(*) FROM public.admin_audit_log))`
+const TERMS_SETUP = `
+-- ===== F: 시행 전 상태 확인과 경우 밖 값(경우가 끝난 뒤 대조) =====
+DO $rh_setup_terms$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.system_settings WHERE key = 'market_download_reminder') THEN
+    RAISE EXCEPTION 'RH FAIL [setup] 이 리허설은 알림을 켜기 전(설정 행 없음) 상태에서 돌린다';
+  END IF;
+  IF (SELECT version FROM public.signup_consent_items WHERE key = 'terms') IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'RH FAIL [setup] 이 리허설은 약관 즉시 개정 전(terms 1판) 상태에서 돌린다';
+  END IF;
+  PERFORM pg_temp.ctx_set('terms_state', ${TERMS_STATE});
+  INSERT INTO _rh_log (test, msg) VALUES ('setup', '약관 즉시 개정 전(terms 1판)·알림 설정 행 없음 확인');
+END
+$rh_setup_terms$;
+`
+// F1: A 없이 멈춤 → A(상수 검사·실행·두 번째 실행 멈춤) → 시행 스크립트 두 블록 → 판정(새 지문·세 숫자·새 주문·옛 주문·재동의·알림·변경 안내의 일수)
+const F1 = isolatedCase('rh_f1', 'F1', `
+    v_log := v_log || pg_temp.expect(pg_temp.run_script(pg_temp.ctx('src_on'), ${ON_PAIRS}), 'ERR B28_PERIODS_ON: service terms do not contain the download period clause yet', 'F1',
+      'A 없이는 시행 스크립트가 멈춤(이용약관에 조항 없음)');
+    v_log := v_log || pg_temp.expect(pg_temp.run_script(pg_temp.ctx('src_terms'), ${sqlString(SCRIPT_LINES.mode)}, 'c_mode constant text := ''apply'';',
+      ${sqlString(TERMS_SCRIPT_LINES.effectiveDate)}, 'c_effective_date constant date := (now() AT TIME ZONE ''Asia/Seoul'')::date - 1;',
+      ${sqlString(TERMS_SCRIPT_LINES.ownerInstruction)}, 'c_owner_instruction constant text := ''rh28'';'), 'ERR B28_TERMS_NOW: c_effective_date', 'F1',
+      'A: 시행일이 실행하는 한국 날짜와 다르면 멈춤');
+    v_log := v_log || pg_temp.expect(pg_temp.run_script(pg_temp.ctx('src_terms'), ${sqlString(SCRIPT_LINES.mode)}, 'c_mode constant text := ''apply'';',
+      ${sqlString(TERMS_SCRIPT_LINES.effectiveDate)}, 'c_effective_date constant date := (now() AT TIME ZONE ''Asia/Seoul'')::date;'),
+      'ERR B28_TERMS_NOW: c_owner_instruction is empty', 'F1', 'A: 대표 지시 원문이 없으면 멈춤');
+    v_o1 := pg_temp.fake_order(v_u, 'subproduct', now() - interval '1 day', v_days, NULL, NULL);   -- 시행 전 주문(환불 기간 = 지금 설정)
+    v_fp0 := pg_temp.fp(pg_temp.policy());
+    v_ids := (SELECT md5(string_agg(o.id::text || o.refund_period_days || coalesce(o.download_expires_at::text, '-'), ',' ORDER BY o.id))
+                FROM public.market_purchase_orders o WHERE o.idempotency_key IS NULL OR o.idempotency_key NOT LIKE 'rh28-%');
+    v_n := public.consent_eligible_member_count();
+    v_log := v_log || pg_temp.expect(pg_temp.run_script(pg_temp.ctx('src_terms'), ${TERMS_PAIRS}), 'OK', 'F1', '스크립트 A 실행(VERIFY 통과)');
+    v_r := (SELECT md5(value #>> '{policyDocuments,serviceTerms,content}') || ' / ' || md5(value #>> '{policyDocuments,refundPolicy,content}')
+              FROM public.system_settings WHERE key = 'site_footer_content');
+    v_log := v_log || ('A 뒤 새 문서 md5(이용약관 / 환불정책 — 같은 날 실제 실행의 확인 조회와 대조): ' || v_r);
+    v_log := v_log || pg_temp.ensure((SELECT version FROM public.signup_consent_items WHERE key = 'terms') = 2
+      AND (SELECT count(*) FROM public.profiles p JOIN auth.users u ON u.id = p.id
+            WHERE NOT public.is_internal_admin_account(u.email) AND p.withdrawn_at IS NULL
+              AND ((p.provider = 'kakao' AND p.signup_completed IS TRUE) OR (p.provider IS DISTINCT FROM 'kakao' AND u.email_confirmed_at IS NOT NULL))
+              AND EXISTS (SELECT 1 FROM public.consent_missing_required(p.id, '[]'::jsonb))) = v_n, 'F1',
+      'terms 2판, 재동의 대상 수 = 동의 대상 회원 수(' || v_n || '명)');
+    v_log := v_log || pg_temp.expect(pg_temp.run_script(pg_temp.ctx('src_terms'), ${TERMS_PAIRS}), 'ERR B28_TERMS_NOW: policy documents changed', 'F1', 'A 를 두 번 돌리면 멈춤');
+    v_log := v_log || pg_temp.expect(pg_temp.run_script(pg_temp.ctx('src_on'), ${ON_PAIRS}), 'OK', 'F1', '시행 스크립트(기간 켜기 블록)');
+    v_log := v_log || pg_temp.expect(pg_temp.try_sql(pg_temp.ctx('src_reminder_on')), 'OK', 'F1', '시행 스크립트(알림 블록)');
+    v_p1 := pg_temp.policy();
+    v_fp1 := pg_temp.fp(v_p1);
+    v_log := v_log || pg_temp.ensure(v_p1 -> 'downloadHoldDays' = '7' AND v_p1 -> 'downloadAfterDays' = '7' AND v_p1 -> 'refundDays' = '7'
+      AND v_fp1 = ${sqlString(LAUNCH_FINGERPRINT)}, 'F1', '세 숫자 7·7·7, 새 지문 = TS 고정 벡터의 지문: ' || coalesce(v_fp1, 'NULL'));
+    v_p2 := (SELECT details FROM public.admin_audit_log WHERE action = 'site_footer_save' AND details ->> 'bundle' = ${sqlString(TERMS_SCRIPT_TAG)} ORDER BY created_at DESC LIMIT 1);
+    v_log := v_log || pg_temp.ensure((v_p2 -> 'download_hold_days') = (v_p1 -> 'downloadHoldDays') AND (v_p2 -> 'download_after_days') = (v_p1 -> 'downloadAfterDays')
+      AND (v_p2 -> 'refund_days_after') = (v_p1 -> 'refundDays') AND (v_p2 ->> 'refund_days_before')::integer = v_days
+      AND v_p2 ->> 'lawyer_review' = '변호사 확인 없음' AND strpos(v_p2 ->> 'advance_notice', '사전 고지 없음') = 1, 'F1',
+      '변경 안내에 적은 일수(작업 기록) = 시행 스크립트가 넣은 세 숫자, 옛 환불 일수 = 시행 전 설정, 기록에 사전 고지 없음·변호사 확인 없음');
+    v_log := v_log || pg_temp.ensure(public.market_download_reminder_days_before() = 1
+      AND ((SELECT value FROM public.system_settings WHERE key = 'member_notification_texts') -> 'kinds') ?& ARRAY['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'], 'F1',
+      '알림 설정 행(하루 전)과 알림 글 두 종류');
+    -- 열어 둔 장바구니(옛 지문)는 다시 동의, 새 동의로 만든 주문은 7·7·7 과 기한이 찍힌다
+    v_log := v_log || pg_temp.code(public.record_purchase_notice_ack(v_a, gen_random_uuid(), v_fp0, NULL), 'NOTICE_CHANGED', 'F1', '시행 전 지문으로 결제하면 NOTICE_CHANGED');
+    v_key := gen_random_uuid();
+    v_log := v_log || pg_temp.code(public.record_purchase_notice_ack(v_a, v_key, v_fp1, NULL), 'OK', 'F1', '새 지문으로 동의 기록');
+    INSERT INTO public.market_checkout_batches (id, user_id, mode, idempotency_key, request_payload, total_credits, result_payload)
+    VALUES (gen_random_uuid(), v_a, 'cart', v_key, '{}'::jsonb, 10, '{}'::jsonb) RETURNING id INTO v_o5;
+    INSERT INTO public.market_purchase_orders (workspace_subject, user_id, item_id, purchase_type, idempotency_key, checkout_batch_id)
+    VALUES (pg_temp.ctx('subject'), v_a, pg_temp.uid('item'), 'subproduct', 'rh28-' || v_key::text, v_o5) RETURNING id INTO v_o2;
+    v_o := pg_temp.ord(v_o2);
+    v_log := v_log || pg_temp.ensure(v_o.refund_period_days = 7 AND v_o.download_hold_days = 7 AND v_o.download_after_days = 7
+      AND v_o.download_expires_at = pg_temp.deadline(v_o.created_at, 7)
+      AND v_o.download_expires_at = public.market_refund_deadline(v_o.created_at, v_o.refund_period_days), 'F1',
+      '시행 뒤 동의 → 새 주문에 7·7·7 과 기한(구매일 + 보관 일수 = 환불 마감과 같은 시각)');
+    v_log := v_log || pg_temp.ensure((pg_temp.ord(v_o1)).refund_period_days = v_days AND (pg_temp.ord(v_o1)).download_expires_at IS NULL
+      AND (SELECT md5(string_agg(o.id::text || o.refund_period_days || coalesce(o.download_expires_at::text, '-'), ',' ORDER BY o.id))
+             FROM public.market_purchase_orders o WHERE o.idempotency_key IS NULL OR o.idempotency_key NOT LIKE 'rh28-%') IS NOT DISTINCT FROM v_ids, 'F1',
+      '이미 있는 주문은 그대로(환불 기간·기한 없음 — 주문에 고정된 값)');`)
+const TERMS_LEFTOVER = isolatedCase('rh_leftover_terms', 'Z', `
+    v_log := v_log || pg_temp.ensure((${TERMS_STATE}) IS NOT DISTINCT FROM pg_temp.ctx('terms_state')
+      AND (SELECT count(*) FROM public.market_purchase_orders WHERE idempotency_key LIKE 'rh28-%') = 0, 'Z',
+      '문서·설정·동의 항목·판 원문·사본 수·템플릿·주문·동의 기록·작업 기록은 경우 밖에서 바뀌지 않음(ROLLBACK 전, 사본 일련번호는 세지 않음)');`)
+function buildTermsFile() {
+  const source = read(SOURCES.termsImmediate)
+  const block = extractDoBlock(source, TERMS_SCRIPT_TAG, 'terms immediate')
+  for (const [key, line] of Object.entries(TERMS_SCRIPT_LINES)) {
+    if (block.split(line).length !== 2) throw new Error(`terms immediate: ${key} line not found once`)
+  }
+  if (block.split(SCRIPT_LINES.mode).length !== 2) throw new Error('terms immediate: mode line not found once')
+  if (!/\n\$bundle28_terms_immediate\$;\n\nCOMMIT;\n/.test(source)) throw new Error('terms immediate: COMMIT must follow the DO block (outside it)')
+  const content = preludeHead({
+    title: 'F — 약관 즉시 개정(스크립트 A) → 시행 스크립트(기간 켜기·알림 블록)를 한 거래에서 실행하고 판정(F1)',
+    when: '시행 당일, 스크립트 A 를 실행하기 전에(약관 즉시 개정 전·알림을 켜기 전 상태). 표 잠금은 없지만 ROLLBACK 까지 동의 제출이 잠깐 기다릴 수 있다 — 한 호출 10초 제한. 이력 표는 쓰지 않는다.',
+  }) + PRELUDE_HELPERS + `SELECT pg_temp.ctx_set('src_terms', ${dollar('rh_src_terms', block)});
+SELECT pg_temp.ctx_set('src_on', ${dollar('rh_src_on', extractDoBlock(read(SOURCES.periodsOn), SCRIPT_TAGS.periodsOn, 'periods on'))});
+SELECT pg_temp.ctx_set('src_reminder_on', ${dollar('rh_src_reminder_on', extractDoBlock(read(SOURCES.periodsOn), REMINDER_SCRIPT_TAGS.reminderOn, 'reminder on'))});
+` + SETUP + TERMS_SETUP + F1 + TERMS_LEFTOVER + FOOT
+  if (/^\s*COMMIT\s*;/m.test(content)) throw new Error(`${TERMS_FILE} contains a COMMIT statement`)
+  if (!content.trimEnd().endsWith('ROLLBACK;')) throw new Error(`${TERMS_FILE} must end with ROLLBACK`)
+  return content
+}
+
 export const FILES = {
   'a_apply_roles.sql': { title: 'A — 적용 직후 상태(A0)·서비스 키 역할 항목(A1)·down → 다시 적용(AD)', cases: [A0, A1, AD] },
   'b_orders_downloads.sql': { title: 'B — TS 고정 벡터 지문(FX)·지문(B1)·주문 생성(B2)·옛 키 다시 쓰기(B3)·처음 받기(B4)·가드(B5)', cases: [FX, B1, B2, B3, B4, B5] },
@@ -1370,6 +1509,8 @@ SELECT pg_temp.ctx_set('B', pg_temp.ctx('owner'));
   files['p_popup_limit.sql'] = popup
   // 기한 하루 전 알림: 28번 본 마이그레이션 위에 알림 틀을 적용한다
   files[REMINDER_FILE] = buildReminderFile()
+  // 약관 즉시 개정: 마이그레이션 사본 없이 스크립트 A 와 시행 스크립트 두 블록만
+  files[TERMS_FILE] = buildTermsFile()
   return files
 }
 
