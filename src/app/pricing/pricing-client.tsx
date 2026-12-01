@@ -74,7 +74,7 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
             : '로그인하고 충전하기'
         : '상품을 선택해 주세요'
     const purchaseButtonClass =
-        'inline-flex min-h-11 items-center justify-center rounded-[var(--studio-radius-control)] bg-[var(--studio-primary)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--studio-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] focus-visible:ring-offset-2 disabled:opacity-50'
+        'inline-flex min-h-11 items-center justify-center rounded-[var(--studio-radius-control)] bg-[var(--studio-primary)] px-4 font-semibold text-white transition-colors hover:bg-[var(--studio-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] focus-visible:ring-offset-2 disabled:opacity-50'
 
     return (
         <div className="flex flex-col gap-4 sm:gap-5">
@@ -267,7 +267,7 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                         type="button"
                         onClick={handlePurchase}
                         disabled={!selected || purchaseBlocked}
-                        className={`mt-5 w-full max-lg:hidden ${purchaseButtonClass}`}
+                        className={`mt-5 w-full text-xl max-lg:hidden ${purchaseButtonClass}`}
                     >
                         {purchaseLabel}
                     </button>
@@ -291,7 +291,7 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                                     {isLoggedIn && ` · 충전 후 ${formatNumber(currentCredits + selected.credits)}`}
                                 </p>
                             </div>
-                            <button type="button" onClick={handlePurchase} disabled={purchaseBlocked} className={`shrink-0 ${purchaseButtonClass}`}>
+                            <button type="button" onClick={handlePurchase} disabled={purchaseBlocked} className={`shrink-0 text-sm ${purchaseButtonClass}`}>
                                 {isLoggedIn ? '충전하기' : '로그인하고 충전하기'}
                             </button>
                         </div>
