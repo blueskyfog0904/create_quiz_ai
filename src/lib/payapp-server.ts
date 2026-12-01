@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { timingSafeEqual } from 'node:crypto'
+import { MAX_POINT_CHARGE_AMOUNT } from '@/lib/payment-constants'
 
 type PayAppOperation = 'request' | 'cancel' | 'feedback'
 type PayAppOutcome = 'definite_failure' | 'outcome_unknown'
@@ -223,7 +224,7 @@ export async function requestPayAppPayment(input: {
     !goodName ||
     !Number.isInteger(input.price) ||
     input.price < 1 ||
-    input.price > 100_000 ||
+    input.price > MAX_POINT_CHARGE_AMOUNT ||
     input.vatAmount !== Math.round(input.price / 11) ||
     !PHONE_PATTERN.test(input.recvPhone) ||
     !OPEN_PAY_TYPE_PATTERN.test(input.openPayType)

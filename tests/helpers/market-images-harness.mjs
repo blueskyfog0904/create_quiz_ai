@@ -15,6 +15,9 @@ const PURE_MODULES = {
   '@/lib/market-download-period': () => load('src/lib/market-download-period.ts'),
   '@/lib/market-purchase': () => load('src/lib/market-purchase.ts', { '@/lib/market-items-server': {} }),
   '@/lib/checkout-consent-preview': () => load('src/lib/checkout-consent-preview.ts'),
+  // 29번 1회 충전 한도: 상수(의존 없음)와 그 표시 글(약관 기본 글·관리자 환불 route 가 불러온다)
+  '@/lib/payment-constants': () => load('src/lib/payment-constants.ts'),
+  '@/lib/point-charge-policy': () => load('src/lib/point-charge-policy.ts'),
 }
 
 export function load(path, mocks = {}, errors = []) {

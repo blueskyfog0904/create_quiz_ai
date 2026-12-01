@@ -12,6 +12,7 @@ import type { PricingPageContent } from '@/lib/pricing-page-content'
 import {
     normalizePointChargePolicyText,
     POINT_CHARGE_CHECKOUT_ITEM_KEYS,
+    POINT_CHARGE_MAX_AMOUNT_TEXT,
     POINT_CHARGE_POLICY_SETTING_KEY,
     validatePointChargePolicyTexts,
     type PointChargeCheckoutItems,
@@ -64,7 +65,7 @@ export async function upsertPricingPlan(data: PricingPlanInsert) {
         data.price < MIN_POINT_CHARGE_AMOUNT ||
         data.price > MAX_POINT_CHARGE_AMOUNT
     ) {
-        throw new Error('가격은 1,000원 이상 100,000원 이하여야 합니다.')
+        throw new Error(`가격은 1,000원 이상 ${POINT_CHARGE_MAX_AMOUNT_TEXT} 이하여야 합니다.`)
     }
 
     if (!Number.isInteger(data.credits) || data.credits < 1) {

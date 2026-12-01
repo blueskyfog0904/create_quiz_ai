@@ -3,7 +3,8 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import '../src/components/features/passages/node-test-register.mjs'
 
-import {
+// 29번: footer-content 가 '@/lib/point-charge-policy' 를 불러오므로 경로 별칭 훅을 등록한 뒤 불러온다(정적 import 는 훅보다 먼저 풀린다)
+const {
   FOOTER_POLICY_DOCUMENT_KEYS,
   getFooterPolicyDocumentBySlug,
   getFooterBrandName,
@@ -11,7 +12,7 @@ import {
   getVisibleFooterPolicyLinks,
   getVisibleFooterRows,
   normalizeFooterContent,
-} from '../src/lib/footer-content.ts'
+} = await import('../src/lib/footer-content.ts')
 
 const footerSource = readFileSync(
   new URL('../src/components/layout/footer.tsx', import.meta.url),

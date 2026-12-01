@@ -21,7 +21,8 @@ function loadModule(path, modules = {}) {
   return loaded.exports
 }
 
-const payapp = loadModule('../src/lib/payapp-server.ts')
+// 29번: 결제 요청 금액 상한은 한도 상수를 쓴다 — 실제 상수 파일을 넘긴다
+const payapp = loadModule('../src/lib/payapp-server.ts', { '@/lib/payment-constants': loadModule('../src/lib/payment-constants.ts') })
 // 16번: 회원 알림은 공용 함수(종류·회원 id)로 보낸다. 대역은 DB 첫 값으로 그린 행을 지금 시험의 가짜 클라이언트 notifications 기록에 넣는다
 // (결과별 회원 알림 1건/0건·관리자에게 알림 없음 단언은 그대로 둔다 — 계획 10-1 (a)).
 let currentAdmin = null

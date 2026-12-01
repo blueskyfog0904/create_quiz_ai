@@ -11,6 +11,7 @@ import { upsertPricingPlan, PricingPlan, PricingPlanInsert } from '../actions'
 import { Loader2 } from 'lucide-react'
 import { AdminNotice } from '@/components/admin/kit/admin-notice'
 import { MAX_POINT_CHARGE_AMOUNT, MIN_POINT_CHARGE_AMOUNT } from '@/lib/payment-constants'
+import { POINT_CHARGE_MAX_AMOUNT_TEXT } from '@/lib/point-charge-policy'
 import { PRICING_PLAN_DESCRIPTION_MAX_LENGTH, PRICING_PLAN_DISPLAY_TEXT_MAX_LENGTH } from '@/lib/pricing-plan-display'
 // If sonner not installed, I might need to check. But standard shadcn often uses sonner or useToast.
 // Let's implement a simple error message in the UI.
@@ -83,7 +84,7 @@ export function PricingPlanDialog({
                 formData.price < MIN_POINT_CHARGE_AMOUNT ||
                 formData.price > MAX_POINT_CHARGE_AMOUNT
             ) {
-                throw new Error('가격은 1,000원 이상 100,000원 이하여야 합니다.')
+                throw new Error(`가격은 1,000원 이상 ${POINT_CHARGE_MAX_AMOUNT_TEXT} 이하여야 합니다.`)
             }
             if (formData.credits === undefined || formData.credits < 1) throw new Error('크레딧은 1 이상이어야 합니다.')
 
@@ -145,7 +146,7 @@ export function PricingPlanDialog({
                                 required
                             />
                             <p className="text-xs text-muted-foreground">
-                                1회 충전 한도: 1,000원 ~ 100,000원 (결제 최소 금액 1,000원)
+                                1회 충전 한도: 1,000원 ~ {POINT_CHARGE_MAX_AMOUNT_TEXT} (결제 최소 금액 1,000원)
                             </p>
                         </div>
                         <div className="space-y-2">

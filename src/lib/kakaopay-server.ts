@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { z } from 'zod'
+import { MAX_POINT_CHARGE_AMOUNT } from '@/lib/payment-constants'
 
 type KakaoPayEnvironment = 'test' | 'live'
 type KakaoPayOperation = 'ready' | 'approve' | 'order' | 'cancel'
@@ -243,7 +244,7 @@ function validateChargeAmounts(input: {
   if (
     !Number.isInteger(input.totalAmount) ||
     input.totalAmount < 1 ||
-    input.totalAmount > 100_000 ||
+    input.totalAmount > MAX_POINT_CHARGE_AMOUNT ||
     input.taxFreeAmount !== 0 ||
     input.vatAmount !== Math.round(input.totalAmount / 11)
   ) {

@@ -18,6 +18,7 @@ import { notificationFailed, sendMemberNotification } from '@/lib/member-notific
 import { CHARGE_REFUND_REJECT_REASON_MAX, memberTextHasLongNumber } from '@/lib/member-notifications'
 import { memberFacingTextPiiHits } from '@/lib/member-facing-text-pii'
 import { readPiiAllowedContacts } from '@/lib/site-board-server'
+import { MAX_POINT_CHARGE_AMOUNT } from '@/lib/payment-constants'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,7 @@ const processRefundSchema = z.object({
   memberReason: z.string().trim().max(CHARGE_REFUND_REJECT_REASON_MAX).optional(),
   providerNotCancelledConfirmed: z.boolean().optional(),
   externalMethod: z.enum(['payapp_cancel_request', 'bank_transfer', 'provider_admin_cancel']).optional(),
-  refundAmount: z.number().int().min(1).max(100_000).optional(),
+  refundAmount: z.number().int().min(1).max(MAX_POINT_CHARGE_AMOUNT).optional(),
   recoveredCredits: z.number().int().min(0).optional(),
 }).strict()
 

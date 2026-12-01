@@ -70,7 +70,8 @@ test('terms include the requested sentence and operational paths', () => {
   // 9번: '1년 이내로 제한' 문장은 실제 규칙(결제한 때부터 1년 이용·결제일 다음 날부터 환불 기간)으로 바뀌었다.
   assert.doesNotMatch(footerContent, /환불가능기간은 결제시점으로부터 1년 이내로 제한됩니다/)
   assert.match(footerContent, /충전한 크레딧은 결제한 때부터 1년 동안 쓸 수 있고/)
-  assert.match(footerContent, /1회[^\n]*100,000원/)
+  // 29번: 기본 문서 글의 한도는 한도 표시 글(상수)에서 만든다
+  assert.match(footerContent, /1회[^\n]*\$\{POINT_CHARGE_MAX_AMOUNT_TEXT\}/)
   assert.match(footerContent, /충전 경로/)
   assert.match(footerContent, /사용 경로/)
   assert.match(footerContent, /문제마켓/)

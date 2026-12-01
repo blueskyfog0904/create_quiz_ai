@@ -14,7 +14,9 @@ const refundsServer = read('../src/lib/point-charge-refunds-server.ts')
 test('manual refund completion requires a note, an external method and the actual amount', () => {
   assert.match(refundsRoute, /action: z\.enum\(\['approve', 'reject', 'complete_manual'\]\)/)
   assert.match(refundsRoute, /externalMethod: z\.enum\(\['payapp_cancel_request', 'bank_transfer', 'provider_admin_cancel'\]\)/)
-  assert.match(refundsRoute, /refundAmount: z\.number\(\)\.int\(\)\.min\(1\)\.max\(100_000\)/)
+  // 29번: 환불 금액 상한은 1회 충전 한도 상수(300,000원)
+  assert.match(refundsRoute, /refundAmount: z\.number\(\)\.int\(\)\.min\(1\)\.max\(MAX_POINT_CHARGE_AMOUNT\)/)
+  assert.match(refundsRoute, /import \{ MAX_POINT_CHARGE_AMOUNT \} from '@\/lib\/payment-constants'/)
   // 9번: 회수 크레딧도 필수(빠지면 DB 가 전량 회수하므로 받지 않는다).
   assert.match(refundsRoute, /if \(!input\.adminNote \|\| !input\.externalMethod \|\| !input\.refundAmount \|\| input\.recoveredCredits === undefined\)/)
   assert.match(refundsRoute, /completeManualPointChargeRefund\(/)

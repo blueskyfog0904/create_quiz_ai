@@ -24,9 +24,9 @@ const lastMigrationMatch = (pattern) => {
   return last
 }
 
-test('정책 모듈의 값은 사용기한 1년·1회 한도 100,000원이고, 환불 기간은 코드에 없다(DB 설정)', () => {
+test('정책 모듈의 값은 사용기한 1년·1회 한도 300,000원이고, 환불 기간은 코드에 없다(DB 설정)', () => {
   assert.equal(policyNumber('POINT_CHARGE_VALIDITY_YEARS'), 1)
-  assert.match(paymentConstants, /export const MAX_POINT_CHARGE_AMOUNT = 100_000\n/)
+  assert.match(paymentConstants, /export const MAX_POINT_CHARGE_AMOUNT = 300_000\n/)
   assert.match(policy, /import \{ MAX_POINT_CHARGE_AMOUNT \} from '@\/lib\/payment-constants'/)
   assert.match(
     policy,

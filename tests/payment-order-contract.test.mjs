@@ -63,13 +63,16 @@ test('checkout uses only the prepared server order', () => {
 
 test('admin product input and server action enforce the same limit', () => {
   assert.match(pricingActions, /MAX_POINT_CHARGE_AMOUNT/)
-  assert.match(pricingActions, /price[\s\S]{0,160}100,000원/)
+  // 29번: 안내 글의 최대 금액은 한도 상수에서 만든다(POINT_CHARGE_MAX_AMOUNT_TEXT)
+  assert.match(pricingActions, /price[\s\S]{0,160}\$\{POINT_CHARGE_MAX_AMOUNT_TEXT\} 이하/)
+  assert.match(pricingDialog, /1회 충전 한도: 1,000원 ~ \{POINT_CHARGE_MAX_AMOUNT_TEXT\}/)
+  assert.doesNotMatch(pricingActions + pricingDialog, /100,000원/)
   assert.match(pricingDialog, /max=\{MAX_POINT_CHARGE_AMOUNT\}/)
   assert.match(pricingDialog, /1회 충전 한도/)
   // 페이앱 최소 결제금액보다 싼 상품은 저장하지 못한다.
   assert.match(paymentConstants, /export const MIN_POINT_CHARGE_AMOUNT = 1_000/)
   assert.match(pricingActions, /data\.price < MIN_POINT_CHARGE_AMOUNT/)
-  assert.match(pricingActions, /1,000원 이상 100,000원 이하/)
+  assert.match(pricingActions, /1,000원 이상 \$\{POINT_CHARGE_MAX_AMOUNT_TEXT\} 이하/)
   assert.match(pricingDialog, /formData\.price < MIN_POINT_CHARGE_AMOUNT/)
   assert.match(pricingDialog, /min=\{MIN_POINT_CHARGE_AMOUNT\}/)
   assert.doesNotMatch(pricingActions + pricingDialog, /price < 1\b/)

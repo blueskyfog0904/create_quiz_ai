@@ -7,12 +7,22 @@ import ts from 'typescript'
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('../src/lib/payapp-server.ts', import.meta.url), 'utf8')
 
+// 29번: 결제 요청 금액 상한은 한도 상수(MAX_POINT_CHARGE_AMOUNT)를 쓴다 — 실제 상수 파일을 넘긴다
+const paymentConstants = (() => {
+  const code = ts.transpileModule(readFileSync(new URL('../src/lib/payment-constants.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const loaded = { exports: {} }
+  new Function('exports', code)(loaded.exports)
+  return loaded.exports
+})()
+
 const payapp = (() => {
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const loaded = { exports: {} }
-  const stubRequire = (name) => (name === 'server-only' ? {} : require(name))
+  const stubRequire = (name) => (name === 'server-only' ? {} : name === '@/lib/payment-constants' ? paymentConstants : require(name))
   new Function('exports', 'require', code)(loaded.exports, stubRequire)
   return loaded.exports
 })()
@@ -252,7 +262,8 @@ test('invalid payment input is rejected before calling PayApp', () =>
           { price: 9900.5 },
           { vatAmount: 899 },
           { vatAmount: 901 },
-          { price: 100_001, vatAmount: 9091 },
+          // 29번: 1회 충전 한도(300,000원)를 넘는 금액 — 부가세는 그 금액에 맞춰 금액만 걸리게
+          { price: 300_001, vatAmount: 27273 },
           { openPayType: 'card,phone' },
           { goodName: ' ' },
           { orderId: '' },

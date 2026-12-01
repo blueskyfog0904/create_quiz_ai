@@ -33,7 +33,8 @@ test('operations runbook documents webhook and bounded reconciliation', () => {
 })
 
 test('review checklist maps all requested point-charge evidence', () => {
-  assert.match(footerContent, /1회[^\n]*100,000원/)
+  // 29번: 기본 문서 글의 한도는 한도 표시 글(상수)에서 만든다
+  assert.match(footerContent, /1회[^\n]*\$\{POINT_CHARGE_MAX_AMOUNT_TEXT\}/)
   assert.match(footerContent, /1년/)
   assert.match(footerContent, /원 결제수단/)
   assert.match(footerContent, /양도/)
