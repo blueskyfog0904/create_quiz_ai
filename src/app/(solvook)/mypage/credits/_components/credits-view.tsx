@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Dialog } from '@/components/ui/dialog'
 import {
+  StudioAlertDialog,
   StudioDialogDescription,
   StudioDialogFooter,
   StudioDialogHeader,
@@ -224,6 +225,8 @@ export function CreditsView({
 }: CreditsViewProps) {
   const router = useRouter()
   const [refundSourceId, setRefundSourceId] = useState<string | null>(null)
+  // 환불 요청이 접수됐을 때 띄우는 알림 창의 글(서버가 준 글). 확인을 누르면 비운다.
+  const [refundDoneMessage, setRefundDoneMessage] = useState<string | null>(null)
   const [refundReason, setRefundReason] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const sourceQuery = useListQuery('source_')
@@ -283,7 +286,7 @@ export function CreditsView({
         throw new Error(data.error || '환불 요청 중 오류가 발생했습니다.')
       }
 
-      toast.success(data.message)
+      setRefundDoneMessage(data.message)
       setRefundSourceId(null)
       setRefundReason('')
       router.refresh()
@@ -687,6 +690,14 @@ export function CreditsView({
           </StudioDialogFooter>
         </StudioDialogPanel>
       </Dialog>
+
+      {/* 환불 요청 접수 알림: 확인을 눌러야 닫힌다(화면 구석 알림 대신) */}
+      <StudioAlertDialog
+        open={refundDoneMessage !== null}
+        onOpenChange={(open) => !open && setRefundDoneMessage(null)}
+        title={refundDoneMessage ?? ''}
+        onConfirm={() => setRefundDoneMessage(null)}
+      />
     </div>
   )
 }

@@ -162,7 +162,11 @@ test('차액 구매 기준 PDF 주문: 보관함은 업그레이드 주문 대�
   const view = read('src/app/(solvook)/library/_components/library-view.tsx')
   // 지금 신청하는 주문이 그 PDF 주문을 막는 차액 구매 주문일 때만 함께 신청
   assert.match(view, /target\.upgradeOrderIds\.includes\(refundConfirmTarget\.targetId\)/)
-  assert.match(view, /if \(succeeded && includeUpgradeBase\) \{\s*for \(const baseTarget of upgradeBaseTargets\) \{\s*await handleRefundRequest\(baseTarget, false, true\)/)
+  assert.match(view, /if \(succeeded && includeUpgradeBase\) \{\s*for \(const baseTarget of upgradeBaseTargets\) \{\s*const baseDone = await handleRefundRequest\(baseTarget, false, true\)/)
+  // 접수 알림은 화면 구석 알림이 아니라 확인을 눌러야 닫히는 창으로 띄운다(함께 신청한 주문까지 끝난 뒤 한 번)
+  assert.match(view, /setRefundDoneMessages\(doneMessages\)/)
+  assert.match(view, /<StudioAlertDialog\s+open=\{refundDoneMessages\.length > 0\}/)
+  assert.doesNotMatch(view, /toast\.success\(/)
   assert.match(view, /formatMarketRefundLastDay\(target\.refundableUntil\)/)
 })
 

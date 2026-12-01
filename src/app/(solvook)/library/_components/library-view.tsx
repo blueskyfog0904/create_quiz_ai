@@ -173,6 +173,8 @@ export function LibraryView({
   const [refundDialogItemId, setRefundDialogItemId] = useState<string | null>(null)
   const [refundConfirmTarget, setRefundConfirmTarget] = useState<RefundTarget | null>(null)
   const [partialConfirmTarget, setPartialConfirmTarget] = useState<RefundTarget | null>(null)
+  // 환불 신청이 접수됐을 때 띄우는 알림 창의 글(첫 줄이 제목, 나머지는 함께 신청한 주문). 확인을 누르면 비운다.
+  const [refundDoneMessages, setRefundDoneMessages] = useState<string[]>([])
   // 차액 구매(HWP) 주문을 신청할 때 기준 PDF 주문도 함께 신청할지(기본: 함께)
   const [includeUpgradeBase, setIncludeUpgradeBase] = useState(true)
   const [subjectMenuOpen, setSubjectMenuOpen] = useState(false)
@@ -323,14 +325,15 @@ export function LibraryView({
   const subjectLabel = SUBJECT_TABS.find((tab) => tab.value === subject)?.label ?? '영어'
 
   // companion: 차액 구매 기준 PDF 주문을 업그레이드 주문과 함께 신청(화면 판정은 아직 blocked — 서버가 다시 판정)
-  const handleRefundRequest = async (target: RefundTarget, partial = false, companion = false): Promise<boolean> => {
+  // 접수되면 알림 창에 띄울 글을 돌려준다(실패하면 null). 창은 함께 신청하는 주문까지 끝난 뒤 한 번만 띄운다.
+  const handleRefundRequest = async (target: RefundTarget, partial = false, companion = false): Promise<string | null> => {
     if (!partial && !companion && target.status !== 'available') {
       toast.error(target.reason ?? '현재 환불 신청할 수 없습니다.')
-      return false
+      return null
     }
     if (partial && !target.partialRefund) {
       toast.error('받지 않은 자료 환불을 신청할 수 없습니다.')
-      return false
+      return null
     }
 
     setRefundSubmitting(target.targetId)
@@ -359,12 +362,11 @@ export function LibraryView({
         throw new Error(result?.error?.message ?? '환불 신청 처리에 실패했습니다.')
       }
 
-      toast.success(companion ? `${target.label} 환불 신청도 접수되었습니다.` : '환불 신청이 접수되었습니다.')
       router.refresh()
-      return true
+      return companion ? `${target.label} 환불 신청도 접수되었습니다.` : '환불 신청이 접수되었습니다.'
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '환불 신청 처리에 실패했습니다.')
-      return false
+      return null
     } finally {
       setRefundSubmitting(null)
     }
@@ -823,14 +825,19 @@ export function LibraryView({
                 onConfirm={async () => {
                   if (!refundConfirmTarget) return
                   const succeeded = await handleRefundRequest(refundConfirmTarget)
+                  const doneMessages = succeeded ? [succeeded] : []
                   // 업그레이드 주문이 대기 중이 된 바로 뒤 기준 PDF 주문을 신청한다(같은 때 신청 — 서버가 다시 판정).
                   if (succeeded && includeUpgradeBase) {
                     for (const baseTarget of upgradeBaseTargets) {
-                      await handleRefundRequest(baseTarget, false, true)
+                      const baseDone = await handleRefundRequest(baseTarget, false, true)
+                      if (baseDone) doneMessages.push(baseDone)
                     }
                   }
                   setRefundConfirmTarget(null)
-                  if (succeeded) setRefundDialogItemId(null)
+                  if (succeeded) {
+                    setRefundDialogItemId(null)
+                    setRefundDoneMessages(doneMessages)
+                  }
                 }}
               />
 
@@ -853,13 +860,31 @@ export function LibraryView({
                   if (!partialConfirmTarget) return
                   const succeeded = await handleRefundRequest(partialConfirmTarget, true)
                   setPartialConfirmTarget(null)
-                  if (succeeded) setRefundDialogItemId(null)
+                  if (succeeded) {
+                    setRefundDialogItemId(null)
+                    setRefundDoneMessages([succeeded])
+                  }
                 }}
               />
             </StudioDialogPanel>
           </Dialog>
         )
       })()}
+
+      {/* 환불 신청 접수 알림: 확인을 눌러야 닫힌다(화면 구석 알림 대신) */}
+      <StudioAlertDialog
+        open={refundDoneMessages.length > 0}
+        onOpenChange={(open) => !open && setRefundDoneMessages([])}
+        title={refundDoneMessages[0] ?? ''}
+        description={refundDoneMessages.length > 1 ? (
+          <span className="block space-y-1">
+            {refundDoneMessages.slice(1).map((message) => (
+              <span key={message} className="block break-keep">{message}</span>
+            ))}
+          </span>
+        ) : undefined}
+        onConfirm={() => setRefundDoneMessages([])}
+      />
 
       {firstDownload.dialog}
     </div>
