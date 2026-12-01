@@ -18,7 +18,10 @@ test('preview keeps the original chrome and section visual grammar', async () =>
   assert.match(header, /lg:hidden/)
   assert.match(header, /hidden lg:block/)
   assert.match(carousel, /data-slot="main-ad-carousel"/)
-  assert.match(carousel, /h-\[220px\].*sm:h-\[300px\].*min-\[641px\]:h-\[360px\]/)
+  // 모바일(640px 이하)은 고정 높이 대신 모바일 이미지 비율(16:9) 틀 — 휴대폰 폭이 달라도 이미지가 잘리지 않는다. 그 위는 360px 고정.
+  assert.match(carousel, /aspect-\[16\/9\].*min-\[641px\]:aspect-auto min-\[641px\]:h-\[360px\]/)
+  assert.match(carousel, /object-contain min-\[641px\]:object-cover/)
+  assert.doesNotMatch(carousel, /h-\[220px\]/)
   assert.match(carousel, /min-\[1080px\]:w-\[200px\].*min-\[1200px\]:w-60/)
   assert.doesNotMatch(carousel, /min-h-\[420px\]|min-h-\[442px\]/)
   assert.match(cover, /aspect-\[4\/5\]/)

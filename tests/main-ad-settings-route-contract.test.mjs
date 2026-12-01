@@ -145,11 +145,11 @@ test('main ad admin page supports ordered edits, safe previews and confirmed del
 })
 
 test('main ad admin previews match public crop ratios and explain the title and upload guidance', () => {
-  assert.match(client, /mobile \? 'aspect-\[8\/5\]' : 'aspect-\[8\/3\]'/)
+  assert.match(client, /mobile \? 'aspect-\[16\/9\]' : 'aspect-\[8\/3\]'/)
   assert.match(client, /className="h-full w-full object-cover"/)
   assert.match(client, /공개 왼쪽 목록에 표시되는 유일한 문구/)
   assert.match(client, /1920×720px \(8:3\)/)
-  assert.match(client, /1200×750px \(8:5\)/)
+  assert.match(client, /1920×1080px \(16:9\)/)
   assert.match(client, /JPG, PNG, WEBP/)
   assert.match(client, /최대 10MB/)
   assert.match(client, /object-cover|가장자리가 잘릴 수/)

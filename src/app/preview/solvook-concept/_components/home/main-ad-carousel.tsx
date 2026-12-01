@@ -518,7 +518,8 @@ export function MainAdCarousel({ subject, items }: MainAdCarouselProps) {
       className="border-b border-[var(--studio-border)] bg-[var(--studio-surface)] py-6 sm:py-8"
     >
       <StudioContainer className="relative">
-        <div className="relative h-[220px] overflow-hidden rounded-xl border border-[var(--studio-border)] bg-[var(--studio-background)] sm:h-[300px] min-[641px]:h-[360px]">
+        {/* 640px 이하(모바일 이미지를 쓰는 폭)는 높이를 고정하지 않고 모바일 이미지 비율(16:9)로 틀을 잡는다 — 휴대폰 폭이 달라도 이미지가 잘리지 않는다 */}
+        <div className="relative aspect-[16/9] overflow-hidden rounded-xl border border-[var(--studio-border)] bg-[var(--studio-background)] min-[641px]:aspect-auto min-[641px]:h-[360px]">
           <div className="hidden min-[1080px]:absolute min-[1080px]:inset-y-0 min-[1080px]:left-0 min-[1080px]:z-10 min-[1080px]:flex min-[1080px]:w-[200px] min-[1080px]:flex-col min-[1080px]:overflow-y-auto min-[1080px]:border-r min-[1080px]:border-[var(--studio-border)] min-[1080px]:bg-[var(--studio-surface)] min-[1200px]:w-60">
             {activeItems.map((item, index) => {
                 const selected = index === resolvedActiveIndex
@@ -589,7 +590,7 @@ export function MainAdCarousel({ subject, items }: MainAdCarouselProps) {
                       <img
                         src={outgoingItem.pcImageUrl}
                         alt={outgoingItem.alt}
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-contain min-[641px]:object-cover"
                       />
                     </picture>
                   </MainAdLink>
@@ -623,7 +624,7 @@ export function MainAdCarousel({ subject, items }: MainAdCarouselProps) {
                       <img
                         src={incomingItem.pcImageUrl}
                         alt={incomingItem.alt}
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-contain min-[641px]:object-cover"
                       />
                     </picture>
                   </MainAdLink>
@@ -646,14 +647,14 @@ export function MainAdCarousel({ subject, items }: MainAdCarouselProps) {
                     key={activeItem.id}
                     src={activeItem.pcImageUrl}
                     alt={activeItem.alt}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-contain min-[641px]:object-cover"
                   />
                 </picture>
               </MainAdLink>
             )}
 
             {activeItem && hasMultipleItems ? (
-              <div className="absolute bottom-0 left-0 flex min-h-11 items-center overflow-hidden rounded-tr-lg bg-black/60 text-white min-[641px]:left-auto min-[641px]:right-0 min-[641px]:rounded-tr-none min-[641px]:rounded-tl-lg">
+              <div className="absolute bottom-0 right-0 flex min-h-11 items-center overflow-hidden rounded-tl-lg bg-black/60 text-white">
                 <Button
                   type="button"
                   variant="ghost"

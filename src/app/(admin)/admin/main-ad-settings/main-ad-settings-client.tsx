@@ -196,7 +196,7 @@ function ImagePreview({
     return (
       <div
         className={`flex items-center justify-center rounded-lg border border-dashed bg-muted/30 text-sm text-muted-foreground ${
-          mobile ? 'aspect-[8/5]' : 'aspect-[8/3]'
+          mobile ? 'aspect-[16/9]' : 'aspect-[8/3]'
         }`}
       >
         <ImagePlus className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -206,7 +206,7 @@ function ImagePreview({
   }
 
   return (
-    <div className={`overflow-hidden rounded-lg border bg-muted/30 ${mobile ? 'aspect-[8/5]' : 'aspect-[8/3]'}`}>
+    <div className={`overflow-hidden rounded-lg border bg-muted/30 ${mobile ? 'aspect-[16/9]' : 'aspect-[8/3]'}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={previewUrl}
@@ -750,9 +750,9 @@ export default function MainAdSettingsClient({
                       <div>
                         <Label htmlFor={`main-ad-mobile-${item.id}`}>모바일 이미지</Label>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          권장 1200×750px (8:5) · JPG, PNG, WEBP · 최대 10MB
+                          권장 1920×1080px (16:9) · JPG, PNG, WEBP · 최대 10MB
                           <br />
-                          미등록 시 PC 이미지를 사용하며 화면 비율에 따라 가장자리가 잘릴 수 있습니다.
+                          미등록 시 PC 이미지를 사용하며, 가로로 긴 이미지라 위아래에 여백이 생기고 작게 보입니다.
                         </p>
                       </div>
                       {(item.mobileFile || item.mobileImagePath) ? (
