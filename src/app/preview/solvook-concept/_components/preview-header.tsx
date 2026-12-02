@@ -213,15 +213,15 @@ export function PreviewHeader({
   return (
     <header className="studio-reference-gutter sticky top-0 z-50 border-b border-[var(--studio-border)] bg-[var(--studio-surface)]">
       <div className="lg:hidden">
-        <StudioContainer className="flex h-16 items-center justify-between gap-3">
+        <StudioContainer className="flex h-[72px] items-center justify-between gap-3 pt-2">
           <Link
             href={homeHref}
             aria-label={homeLabel}
             className="flex min-h-11 min-w-11 items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] focus-visible:ring-offset-2"
           >
-            <SiteLogo size={34} />
+            <SiteLogo size={48} />
             {siteName ? (
-              <span className="truncate text-base font-extrabold tracking-[-0.02em] text-[var(--studio-ink)]">
+              <span className="truncate text-[21px] leading-none font-extrabold tracking-[-0.02em] text-[var(--studio-ink)]">
                 {siteName}
               </span>
             ) : null}
@@ -298,15 +298,15 @@ export function PreviewHeader({
 
       <div className="hidden lg:block">
         <nav aria-label="상단 메뉴">
-          <StudioContainer className="flex h-[72px] items-center gap-5">
+          <StudioContainer className="flex h-[86px] items-center gap-5 pt-3.5">
             <Link
               href={homeHref}
               aria-label={homeLabel}
               className="flex min-h-11 min-w-11 shrink-0 items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] focus-visible:ring-offset-2"
             >
-              <SiteLogo size={38} />
+              <SiteLogo size={72} />
               {siteName ? (
-                <span className="whitespace-nowrap text-lg font-black tracking-[-0.035em] text-[var(--studio-ink)]">
+                <span className="whitespace-nowrap text-[24px] leading-none font-black tracking-[-0.035em] text-[var(--studio-ink)]">
                   {siteName}
                 </span>
               ) : null}
