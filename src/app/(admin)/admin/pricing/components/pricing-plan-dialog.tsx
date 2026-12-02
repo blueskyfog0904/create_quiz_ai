@@ -128,9 +128,10 @@ export function PricingPlanDialog({
                             id="name"
                             value={formData.name}
                             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                            placeholder="예: Basic Plan"
+                            placeholder="예: 10,000원 충전"
                             required
                         />
+                        <p className="text-xs text-muted-foreground">충전 화면의 요금제 목록에는 보이지 않습니다. 결제 확인 화면의 &lsquo;충전 상품&rsquo;, 결제 내역, 크레딧 관리, 결제창 상품명, 관리자 화면에 쓰입니다.</p>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -172,7 +173,7 @@ export function PricingPlanDialog({
                             maxLength={PRICING_PLAN_DESCRIPTION_MAX_LENGTH}
                         />
                         <p className="text-xs text-muted-foreground">
-                            회원 충전 화면에서 금액 위 작은 글씨로 &lsquo;상품명 · 설명&rsquo;처럼 보입니다. 비우면 상품명만 보입니다.
+                            회원 충전 화면에서 금액 위 작은 글씨로 보입니다. 비우면 그 줄이 보이지 않습니다.
                         </p>
                     </div>
 

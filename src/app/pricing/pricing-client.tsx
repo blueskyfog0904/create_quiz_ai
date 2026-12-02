@@ -148,8 +148,9 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                                 // 배지·강조·문구는 관리자가 요금제 화면에서 정한 DB 값으로만 그린다.
                                 const highlighted = plan.is_highlighted === true
                                 const bonus = getChargePlanBonus(plan.price, plan.credits)
-                                // 작은 글씨는 요금제의 이름·설명(관리자 요금제 화면에서 고침)
-                                const subline = [plan.name, plan.description?.trim()].filter(Boolean).join(' · ')
+                                // 작은 글씨는 요금제의 설명(관리자 요금제 화면에서 고침). 상품명은 충전 화면에 그리지 않는다(대표 결정 2026-12-02 —
+                                // 결제 내역·결제창 상품명·관리자 화면에서만 쓴다). 설명이 없으면 줄을 그리지 않는다.
+                                const subline = plan.description?.trim() ?? ''
 
                                 return (
                                     <label
@@ -176,7 +177,7 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                                         />
 
                                         <span className="flex min-w-0 flex-1 flex-col gap-1">
-                                            <span className="text-sm text-[var(--studio-muted)] break-keep">{subline}</span>
+                                            {subline && <span className="text-sm text-[var(--studio-muted)] break-keep">{subline}</span>}
                                             <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                                                 <span className="[font-family:var(--studio-font-price)] text-2xl font-bold tabular-nums text-[var(--studio-ink)] sm:text-[1.75rem]">
                                                     {formatNumber(plan.price)}원

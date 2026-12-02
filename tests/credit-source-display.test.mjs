@@ -48,3 +48,24 @@ test('maps bonus and legacy rows to their explicit fallback labels', () => {
     sourceCategory: 'legacy_unknown',
   }), '기타 지급')
 })
+
+test('labels plan purchases whose plan cannot be read (sales turned off) as 충전 상품 구매, not 기타 지급', () => {
+  assert.equal(getCreditSourceCategoryLabel({
+    status: 'active',
+    plan: null,
+    sourceCategory: 'plan_purchase',
+  }), '충전 상품 구매')
+
+  assert.equal(getCreditSourceCategoryLabel({
+    status: 'refunded',
+    plan: null,
+    sourceCategory: 'plan_purchase',
+  }), '충전 상품 구매 / 환불')
+
+  // 요금제 없는 다른 출처에는 환불 표시를 붙이지 않는다(지금 동작 그대로)
+  assert.equal(getCreditSourceCategoryLabel({
+    status: 'refunded',
+    plan: null,
+    sourceCategory: 'admin_grant',
+  }), '관리자 지급')
+})

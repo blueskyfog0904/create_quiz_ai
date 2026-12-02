@@ -80,8 +80,10 @@ test('회원 충전 상품 화면은 이름 비교·자동 계산 없이 DB 값�
   // 사이트 공통 색(studio 토큰)만 쓴다. 예전 기본 파랑·초록·반짝이 아이콘은 쓰지 않는다.
   assert.doesNotMatch(pricingClient, /bg-blue-|bg-green-|Sparkles|scale-105/)
 
-  // 상품 줄의 작은 글씨는 요금제 이름·설명(DB)
-  assert.match(pricingClient, /\[plan\.name, plan\.description\?\.trim\(\)\]\.filter\(Boolean\)\.join\(' · '\)/)
+  // 상품 줄의 작은 글씨는 요금제 설명(DB)뿐이다. 상품명은 충전 화면에 그리지 않고, 설명이 없으면 줄도 그리지 않는다.
+  assert.match(pricingClient, /const subline = plan\.description\?\.trim\(\) \?\? ''/)
+  assert.match(pricingClient, /\{subline && <span [^>]*>\{subline\}<\/span>\}/)
+  assert.doesNotMatch(pricingClient, /plan\.name/)
 
   // 새 열이 아직 없는 응답(undefined)도 받을 수 있게 선택 항목이다.
   assert.match(pricingClient, /badge_text\?: string \| null/)

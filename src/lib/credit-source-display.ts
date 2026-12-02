@@ -20,6 +20,9 @@ export interface CreditSourceDisplayInput {
 
 function getNonPlanSourceLabel(sourceCategory: CreditSourceCategory): string {
   switch (sourceCategory) {
+    // 충전으로 생긴 크레딧인데 요금제를 읽지 못한 경우: 판매가 꺼진 요금제는 회원 권한으로 읽을 수 없다(pricing_plans 의 RLS 가 판매 중인 것만 보여 준다).
+    case 'plan_purchase':
+      return '충전 상품 구매'
     case 'admin_grant':
       return '관리자 지급'
     case 'system_refund':
@@ -45,8 +48,8 @@ export function resolveAdminGrantSourceCategory(category: AdminGrantCategory): C
 export function getCreditSourceCategoryLabel(source: CreditSourceDisplayInput): string {
   const baseLabel = source.plan?.name ?? getNonPlanSourceLabel(source.sourceCategory)
 
-  if (source.plan?.name && source.status === 'refunded') {
-    return `${source.plan.name} / 환불`
+  if ((source.plan?.name || source.sourceCategory === 'plan_purchase') && source.status === 'refunded') {
+    return `${baseLabel} / 환불`
   }
 
   return baseLabel
