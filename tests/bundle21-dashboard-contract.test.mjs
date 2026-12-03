@@ -166,7 +166,7 @@ test('DB 함수가 아직 없으면(묶음 미적용) 그 구역만 실패로 �
 test('자료 판매 합계(Q6): 큰 값 = 구매 C − 환불 C, 보조 줄 = 구매 n건 X C · 환불 m건 Y C, 도넛 합 = 구매 C', async () => {
   const { data } = await readDashboard(owner)
   const summary = fields.summarizeMarket(data.market.data.days)
-  assert.deepEqual({ ...summary, slices: undefined }, { purchaseCount: 3, refundCount: 1, purchaseCredits: 9500, refundCredits: 2500, netCredits: 7000, slices: undefined })
+  assert.deepEqual({ ...summary, slices: undefined }, { purchaseCount: 3, refundCount: 1, purchaseCredits: 9500, refundCredits: 2500, netCredits: 7000, couponNetCredits: null, slices: undefined })
   assert.equal(summary.slices.reduce((sum, slice) => sum + slice.c, 0), summary.purchaseCredits)
   const ordersOnly = await readDashboard(staff('orders.view'))
   const limited = fields.summarizeMarket(ordersOnly.data.market.data.days)
@@ -193,6 +193,26 @@ test('pickDashboardFields: 한 곳에서 jsonb 안쪽까지 거른다', () => {
   assert.deepEqual(fields.pickDashboardFields(staff('members.view'), 'activityTotals', { signups: 1, downloads: 2, downloadUsers: 1 }), { signups: 1 })
   // 서버는 이 함수만 거쳐 싣는다
   assert.equal(server.match(/pickDashboardFields\(access, '/g).length, 6)
+})
+
+test('30번 couponC(6-4·Q8): 키가 없으면 옛 모양 그대로, 있으면 c 와 같이 돈 권한일 때만 싣고 "그중 쿠폰" = 구매 − 환불', () => {
+  const old = { day: '2026-11-01', purchases: { korean: { subproduct: { n: 1, c: 10 } } }, refunds: { korean: { n: 1, c: 5 } } }
+  assert.deepEqual(fields.pickDashboardFields(staff('orders.view', 'reports.view'), 'market', old), old)
+  assert.equal(fields.summarizeMarket([old]).couponNetCredits, null)
+
+  const row = { day: '2026-11-01', purchases: { korean: { subproduct: { n: 2, c: 3000, couponC: 2000 } } }, refunds: { korean: { n: 1, c: 1000, couponC: 500 } } }
+  const money = fields.pickDashboardFields(staff('orders.view', 'reports.view'), 'market', row)
+  assert.deepEqual(money, row)
+  // 돈 권한 없는 직원 응답에는 c 도 couponC 도 없다
+  const ordersOnly = fields.pickDashboardFields(staff('orders.view'), 'market', row)
+  assert.deepEqual(ordersOnly, { day: '2026-11-01', purchases: { korean: { subproduct: { n: 2 } } }, refunds: { korean: { n: 1 } } })
+  assert.equal(JSON.stringify(ordersOnly).includes('couponC'), false)
+  const summary = fields.summarizeMarket([money])
+  assert.equal(summary.netCredits, 2000)
+  assert.equal(summary.couponNetCredits, 1500)
+  assert.equal(fields.summarizeMarket([ordersOnly]).couponNetCredits, null)
+  // 카드 보조 줄: 값이 있을 때만(0·null 이면 옛 표시 그대로)
+  assert.match(client, /\{marketNow\.couponNetCredits \? <span className="block">그중 쿠폰 크레딧 \{formatCredits\(marketNow\.couponNetCredits\)\}<\/span> : null\}/)
 })
 
 test('문구 행: 키마다 따로 읽고, 행이 없으면 null(말풍선 숨김·빈 상태 숫자만)', () => {

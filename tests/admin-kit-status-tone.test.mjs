@@ -71,6 +71,9 @@ test("5-1 표(대표 확인 대상) 그대로이고 '환불 완료'는 어느 �
     supportOption: { neutral: ['hidden'], success: ['active'] },
     // 20번 6단계: 상품 설정 항목(카테고리 칸·서브상품 카테고리·파일 유형·서브상품 활성/비활성, 학년·자료유형 사용/숨김)
     productSetting: { neutral: ['inactive'], success: ['active'] },
+    // 30번 쿠폰: 쿠폰 상태(진행 중·일시 중지·종료)·번호 상태(공용·미배포·배포됨·사용됨·폐기)
+    coupon: { neutral: ['ended'], success: ['active'], warning: ['paused'] },
+    couponCode: { neutral: ['available'], info: ['shared', 'distributed'], success: ['redeemed'], danger: ['void'] },
   }
   assert.deepEqual(sortedKeys(ADMIN_STATUS_TONES), sortedKeys(expected))
   for (const [kind, groups] of Object.entries(expected)) {

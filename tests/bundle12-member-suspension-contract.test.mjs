@@ -218,10 +218,10 @@ test('탈퇴 트리거(4-4): withdrawn_at NULL→값, DELETE 만, RAISE 없음 �
 test('권한 함수(4-5): 목록 = 12번까지의 ADMIN_PERMISSION_KEYS, md5(prosrc) 상수가 본문과 같음, 되돌리기는 20261118120000 본문 그대로', () => {
   const body = prosrc(migration, 'replace_admin_permission_grants')
   const list = body.match(/= ANY \(ARRAY\[([\s\S]*?)\]::text\[\]\)/)[1]
-  // 12번 정의의 목록은 12번까지의 권한이다. 그 뒤 28번(20261228100000)이 purchase.periods.manage 를 더해 이 함수를 다시 정의했다
-  // (가장 최근 정의 = 코드 목록인지는 tests/admin-permission-grants-contract.test.mjs 가 본다).
+  // 12번 정의의 목록은 12번까지의 권한이다. 그 뒤 28번(20261228100000)이 purchase.periods.manage 를, 30번(20261230101000)이 coupons.* 4개를 더해
+  // 이 함수를 다시 정의했다(가장 최근 정의 = 코드 목록인지는 tests/admin-permission-grants-contract.test.mjs 가 본다).
   assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort(),
-    permissions.ADMIN_PERMISSION_KEYS.filter((key) => key !== 'purchase.periods.manage').sort())
+    permissions.ADMIN_PERMISSION_KEYS.filter((key) => key !== 'purchase.periods.manage' && !key.startsWith('coupons.')).sort())
   assert.equal(md5(body), 'd6cd294fb5cb60c7e17356c895bf259b')
   assert.ok(migration.includes("IS DISTINCT FROM 'd6cd294fb5cb60c7e17356c895bf259b'"))
   assert.ok(down.includes("IS DISTINCT FROM 'd6cd294fb5cb60c7e17356c895bf259b'"))
@@ -339,6 +339,8 @@ const ROUTE_TABLE = {
   blockWithConsent: [
     'api/payments/payapp/orders/route.ts POST',
     'api/market/cart/checkout/route.ts POST',
+    // 30번 쿠폰 받기(크레딧 지급 — 동의·정지 가드, 계획 7-1)
+    'api/credits/coupons/redeem/route.ts POST',
     // 꺼진 기능(미들웨어 404)이지만 동의 가드가 있다
     'api/questions/generate/route.ts POST',
     'api/generate/listboard-jobs/[jobId]/run/route.ts POST',

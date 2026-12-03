@@ -117,6 +117,18 @@ export const ADMIN_AUDIT_ACTIONS = {
   // 기한 다시 열기는 DB 함수(admin_extend_market_download)가 같은 거래에서 남긴다(주문, 기한 전·뒤, 받은 주문인지, 사유 글자 수, 문의 id).
   market_download_period_update: '자료 다운로드 기간 변경',
   market_download_extend: '자료 다운로드 기한 다시 열기',
+  // 30번 묶음(쿠폰, 계획 7-5): 모두 DB 함수가 같은 거래에서 남긴다(details 에 쿠폰 이름 — 번호 원문은 넣지 않고 끝 4자리·개수만).
+  // 크레딧 지급·회수와 같은 결제 연결(5년) 쪽 후보로 13번 보관 정책에 적는다(paymentLinkedActions 정책 값은 그 작업 때).
+  coupon_create: '쿠폰 만들기',
+  coupon_codes_generate: '쿠폰 번호 만들기',
+  coupon_codes_take: '쿠폰 번호 가져가기',
+  coupon_codes_distribution_cancel: '쿠폰 번호 배포 취소',
+  coupon_codes_reveal: '쿠폰 번호 다시 보기',
+  coupon_distribution_assign: '쿠폰 배포 담당 변경',
+  coupon_status_change: '쿠폰 중지·재개·종료',
+  coupon_revoke: '쿠폰 지급분 회수',
+  coupon_policy_update: '쿠폰 상한 설정 변경',
+  coupon_content_update: '쿠폰 회원 문구 수정',
 } as const
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_ACTIONS

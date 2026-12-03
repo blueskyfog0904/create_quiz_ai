@@ -294,7 +294,13 @@ export function DashboardClient({
           deltaRangeLabel={marketNow ? compareLabel : undefined}
           sub={marketNow ? (
             permissions.money
-              ? <>구매 {formatCount(marketNow.purchaseCount, '건')} {formatCredits(marketNow.purchaseCredits)} · 환불 {formatCount(marketNow.refundCount, '건')} {formatCredits(marketNow.refundCredits)}</>
+              ? (
+                <>
+                  구매 {formatCount(marketNow.purchaseCount, '건')} {formatCredits(marketNow.purchaseCredits)} · 환불 {formatCount(marketNow.refundCount, '건')} {formatCredits(marketNow.refundCredits)}
+                  {/* 30번 Q8: 값은 그대로, 쿠폰 계통 몫이 있을 때만 덧붙인다(키가 없거나 0 이면 옛 표시 그대로) */}
+                  {marketNow.couponNetCredits ? <span className="block">그중 쿠폰 크레딧 {formatCredits(marketNow.couponNetCredits)}</span> : null}
+                </>
+              )
               : <>환불 {formatCount(marketNow.refundCount, '건')}</>
           ) : null}
           help={content?.helpMarket}

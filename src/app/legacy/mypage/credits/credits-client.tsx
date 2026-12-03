@@ -37,7 +37,7 @@ import {
     Loader2
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getCreditSourceCategoryLabel, type CreditSourceCategory } from '@/lib/credit-source-display'
+import { getCreditSourceCategoryLabel, isRevokedCouponSource, type CreditSourceCategory } from '@/lib/credit-source-display'
 import {
   getCreditTransactionDescription,
   getCreditTransactionTypeLabel,
@@ -186,6 +186,11 @@ export function CreditsClient({
     const getStatusBadge = (source: CreditSource) => {
         if (isExpired(source)) {
             return <Badge variant="secondary">사용기한 만료</Badge>
+        }
+
+        // 30번: 회수된 쿠폰 크레딧은 '환불 완료'가 아니다(옛 화면은 꺼져 있어 공통 단어만).
+        if (isRevokedCouponSource({ status: source.status, sourceCategory: source.source_category })) {
+            return <Badge className="bg-gray-100 text-gray-500">회수</Badge>
         }
 
         const status = source.status

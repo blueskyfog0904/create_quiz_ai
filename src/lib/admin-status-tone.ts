@@ -9,6 +9,7 @@ import type {
 } from '@/lib/admin-orders'
 import type { MainAdScheduleStatus } from '@/lib/main-ad-carousel'
 import type { MemberSuspensionScope } from '@/lib/member-suspension'
+import type { CouponCodeStatus, CouponStatus } from '@/lib/coupon-admin'
 
 // 관리자 상태 → 색(tone) 대응(20번 5-1 표). 같은 상태는 어느 화면에서나 같은 색이다. 대응은 이 파일에만 둔다.
 // 이름(글자)은 지금처럼 각 이름표(labelOf)에서 온다. 여기는 색 규칙만.
@@ -142,6 +143,22 @@ const productSetting = {
   inactive: 'neutral',
 } as const
 
+// 쿠폰(30번 묶음): 진행 중·일시 중지·종료. 키는 coupon-admin.ts 의 COUPON_STATUS_LABELS 그대로.
+const coupon = {
+  active: 'success',
+  paused: 'warning',
+  ended: 'neutral',
+} as const satisfies Record<CouponStatus, AdminTone>
+
+// 쿠폰 번호(30번 묶음): 공용·미배포·배포됨·사용됨·폐기. 키는 COUPON_CODE_STATUS_LABELS 그대로.
+const couponCode = {
+  shared: 'info',
+  available: 'neutral',
+  distributed: 'info',
+  redeemed: 'success',
+  void: 'danger',
+} as const satisfies Record<CouponCodeStatus, AdminTone>
+
 export const ADMIN_STATUS_TONES = {
   paymentOrder,
   refundRequest,
@@ -158,6 +175,8 @@ export const ADMIN_STATUS_TONES = {
   creditTransaction,
   supportOption,
   productSetting,
+  coupon,
+  couponCode,
 } as const
 
 export type AdminStatusKind = keyof typeof ADMIN_STATUS_TONES

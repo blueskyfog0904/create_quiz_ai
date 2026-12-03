@@ -118,6 +118,11 @@ const PROFILE_QUERIES = {
   'src/lib/member-withdrawal-server.ts | from:select | id': { client: 'service', use: 'no_contact', reason: '탈퇴 회원 id' },
   'src/lib/site-board-server.ts | from:select | id, email': { client: 'service', use: 'admin', reason: '14번 공지·FAQ 마지막 수정자(관리자) 아이디' },
   'src/lib/member-broadcast-server.ts | from:select | id, email': { client: 'service', use: 'admin', reason: '16번 공지 알림 보낸 사람(관리자) 아이디' },
+  // 30번 쿠폰: 담당 선택 목록(활성 관리자 계정의 id·로그인 ID 만 — 회원 아님), 사용 기록 탭의 받은 회원 이메일(page 가 coupons.redemptions 로 기록)
+  'src/lib/coupon-admin-server.ts | from:select | id, email': { client: 'service', use: 'admin', reason: '30번 담당(배정) 선택 목록 — 활성 관리자 계정 로그인 ID' },
+  'src/lib/coupon-admin-server.ts | from:select | id, email, withdrawn_at': {
+    client: 'service', use: 'recorded', via: [['src/app/(admin)/admin/coupons/[id]/page.tsx', 'coupons.redemptions']], reason: '30번 쿠폰 사용 기록 탭의 받은 회원 이메일',
+  },
   'src/lib/signup-consent-server.ts | from:select | provider, signup_completed': { client: 'service', use: 'no_contact', reason: '가입 상태' },
   'src/lib/supabase/middleware.ts | from:select | provider, signup_completed': { client: 'session', use: 'self', reason: '본인 가입 상태' },
   'src/lib/withdrawn-member-redaction-server.ts | from:select | id': { client: 'service', use: 'no_contact', count: 2, reason: '탈퇴 회원 id' },
@@ -188,6 +193,8 @@ test('화면 키·항목 목록과 쓰는 곳: 쓰는 키는 모두 목록에 �
   assert.deepEqual(Object.keys(ADMIN_MEMBER_ACCESS_SCREENS), [
     'users.list', 'users.detail', 'support.list', 'support.ticket', 'orders.payments', 'orders.market',
     'refunds.list', 'credits.list', 'member_search', 'reviews.list', 'dashboard', 'audit_log',
+    // 30번 묶음(쿠폰): 쿠폰 상세 사용 기록 탭
+    'coupons.redemptions',
   ])
   const used = new Set()
   for (const file of walk('src')) {

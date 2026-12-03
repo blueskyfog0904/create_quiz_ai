@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { reportCreditBalanceAfterMutation } from '@/lib/credits'
 import { fillMarketRefundDays } from '@/lib/market-purchase-policy'
 import { buildPendingMarketRefundScopes, isWithinMarketRefundPeriod, marketRefundDeadline, type PendingMarketRefundScope } from '@/lib/market-refund-rules'
@@ -1042,6 +1043,9 @@ export interface MarketOrderRefundContext {
   hasPendingRequest: boolean
   // 10번: 탈퇴 회원 주문이면 문의(제목·본문)를 읽지 않고 tickets 는 비운다. 화면은 예외 환불 대신 현금 정산 기록으로 바뀐다.
   memberWithdrawn: boolean
+  // 30번(6-6): 탈퇴 회원 주문일 때만 읽는 주문 크레딧의 계통 나눔(DB 값 그대로 — 현금 정산 양식이 src/lib/coupon-credit-origin.ts 로 해석).
+  // 탈퇴 회원이 아니거나 읽지 못했으면 null(양식은 '출처를 확인하지 못함' 경고와 확인 칸 필수).
+  creditOrigin: unknown
   tickets: Array<{
     id: string
     subject: string
@@ -1074,6 +1078,18 @@ export async function getMarketOrderRefundContext(orderId: string): Promise<Mark
   if (orderError) throw new Error(orderError.message)
   if (!order) return null
   const memberWithdrawn = await isMemberWithdrawn(supabase, order.user_id)
+  // 30번(6-6): 탈퇴 회원 주문의 현금 정산 양식에 '아직 환불 안 된 몫'을 계통별로 보이려고 서비스 키로 계통 나눔을 읽는다(탈퇴 회원일 때만).
+  // 새 함수 타입은 생성 타입 재생성 전이라 타입 없는 경계로 부른다. 실패하면 null — 양식이 경고하고 확인 칸을 필수로 한다(안전 쪽).
+  let creditOrigin: unknown = null
+  if (memberWithdrawn) {
+    const { data: split, error: splitError } = await (supabase as unknown as SupabaseClient)
+      .rpc('market_order_credit_origin_split', { p_order_id: orderId })
+    if (splitError) {
+      console.error('[market-refunds] 주문 크레딧 계통을 읽지 못했습니다.', { code: splitError.code })
+    } else {
+      creditOrigin = split ?? null
+    }
+  }
   let otherOrderCoverage: MarketBundleOtherOrderCoverage[] | null = null
   try {
     otherOrderCoverage = await listMarketBundleOtherOrderCoverage(orderId)
@@ -1147,6 +1163,7 @@ export async function getMarketOrderRefundContext(orderId: string): Promise<Mark
     downloadCount: (downloadResult.data ?? []).length,
     hasPendingRequest: (requestResult.data ?? []).some((row) => row.status === 'pending'),
     memberWithdrawn,
+    creditOrigin,
     tickets: tickets.map((ticket) => ({
       id: ticket.id,
       subject: ticket.subject,
@@ -1164,6 +1181,8 @@ export interface MarketRefundOwnerSource {
   category: string
   status: string
   expiresAt: string | null
+  // 30번 코드 2차: 쿠폰 계통이면 'coupon'(재지급 원천 포함 — 회수된 쿠폰 안내용). 계통을 못 읽었으면 null(분류만으로 판정).
+  originCategory: 'coupon' | null
   remainingConsumed: number
   cashRefunded: boolean
   refundOpen: boolean
@@ -1223,6 +1242,18 @@ export async function getMarketRefundOwnerContext(requestId: string) {
         || (row.partial_cancel_feedback_recorded_at && !row.partial_cancel_processed_at)) markerOrderIds.add(row.payment_order_id)
     }
   }
+  // 30번 코드 2차(7-2·R5): 회수된 쿠폰 계통 재지급 원천(분류 system_refund)도 '회수된 쿠폰 크레딧' 안내를 보이려고 그 회원의 쿠폰 계통을 읽는다.
+  // 그런 원천(환불 재지급·refunded)이 있을 때만 부르고, 실패하면 분류만으로 판정한다(표시만 영향 — 정산 판정은 DB).
+  let couponLineageIds: Set<string> | null = null
+  if (sourceRows.some((source) => source.source_category === 'system_refund' && source.status === 'refunded')) {
+    const { data: lineage, error: lineageError } = await (supabase as unknown as SupabaseClient)
+      .rpc('list_coupon_lineage_sources', { p_user_id: request.user_id })
+    if (lineageError || !Array.isArray(lineage)) {
+      console.error('[market-refunds] 쿠폰 계통을 읽지 못했습니다.', { code: lineageError?.code ?? null })
+    } else {
+      couponLineageIds = new Set(lineage.map((row: { source_id?: unknown }) => row.source_id).filter((id): id is string => typeof id === 'string'))
+    }
+  }
   const sources: MarketRefundOwnerSource[] = sourceRows
     .map((source) => {
       const cashRefunded = cashRows.some((row) => row.source_id === source.id && row.status === 'completed')
@@ -1234,6 +1265,7 @@ export async function getMarketRefundOwnerContext(requestId: string) {
         category: source.source_category,
         status: source.status,
         expiresAt: source.expires_at,
+        originCategory: couponLineageIds?.has(source.id) ? 'coupon' as const : null,
         remainingConsumed: consumed.get(source.id) ?? 0,
         cashRefunded,
         refundOpen,

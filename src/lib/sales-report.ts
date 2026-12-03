@@ -194,7 +194,8 @@ export interface CreditFlowLine {
 export interface CreditFlowWarning { code: string; [key: string]: unknown }
 export interface CreditFlow {
   lines: CreditFlowLine[]
-  balance: { active: number; pendingRefund: number; at: string }
+  // coupon: 미사용 쿠폰 크레딧(active·미만료 쿠폰 계통 원천의 남은 몫, 30번 Q9). 30번 DB 적용 전 응답에는 없다.
+  balance: { active: number; pendingRefund: number; at: string; coupon?: number }
   warnings: CreditFlowWarning[]
 }
 
@@ -231,6 +232,8 @@ export const CREDIT_FLOW_LINE_LABELS: Record<string, string> = {
   withdrawal_expired_cleared: '탈퇴 때 정리된 만료 잔량',
   withdrawal_forfeit: '탈퇴 소멸',
   generation_usage: '생성 기능 사용',
+  // 30번 쿠폰: 쿠폰 지급분 회수(현금 환불 아님)
+  coupon_revoke: '쿠폰 회수',
 }
 export const CREDIT_CATEGORY_LABELS: Record<string, string> = {
   plan_purchase: '요금제 구매',
@@ -238,6 +241,9 @@ export const CREDIT_CATEGORY_LABELS: Record<string, string> = {
   system_refund: '자료 환불 재지급',
   bonus: '보너스',
   legacy_unknown: '옛 분류',
+  // 30번 쿠폰: 쿠폰 원천, 쿠폰으로 산 자료를 환불해 다시 지급한 몫(자료 환불 재지급과 나눔)
+  coupon: '쿠폰',
+  coupon_reissue: '쿠폰 계통 자료 환불 재지급',
   paid: '유상(요금제 결제)',
   paid_unknown_price: '요금제 구매(단가 알 수 없음)',
   paid_test: '시험·미완료 결제(0원)',
@@ -473,6 +479,10 @@ export function buildCreditRows(flow: CreditFlow): CreditRow[] {
   }))
   rows.push({ line: '잔액(내려받은 시각, 사용 가능)', category: '', subject: '', purchaseType: '', count: null, credits: flow.balance.active })
   rows.push({ line: '잔액(내려받은 시각, 환불 진행 중)', category: '', subject: '', purchaseType: '', count: null, credits: flow.balance.pendingRefund })
+  // 30번: DB 가 쿠폰 잔액 키를 줄 때만(옛 응답에는 줄 없음)
+  if (typeof flow.balance.coupon === 'number') {
+    rows.push({ line: '잔액(내려받은 시각, 그중 쿠폰 — 미사용 쿠폰 크레딧)', category: '', subject: '', purchaseType: '', count: null, credits: flow.balance.coupon })
+  }
   return rows
 }
 

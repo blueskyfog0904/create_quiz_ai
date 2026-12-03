@@ -65,7 +65,8 @@ export type DashboardSubjectCode = (typeof DASHBOARD_SUBJECT_CODES)[number]
 // 구매 방식 키. legacy = legacy_backfill(이전 방식, 지금 0건이라 있을 때만 온다)
 export const DASHBOARD_PURCHASE_KINDS = ['subproduct', 'bundle', 'legacy'] as const
 
-export interface MarketCell { n: number; c?: number }
+// couponC(30번 묶음 — 계획 6-4): 그 칸의 크레딧 중 쿠폰 계통 몫. DB 가 키를 주고(M3), c 와 같이 돈 권한(can.money)일 때만 싣는다.
+export interface MarketCell { n: number; c?: number; couponC?: number }
 export interface MarketDayRow {
   day: string
   purchases: Record<string, Record<string, MarketCell>>
@@ -101,8 +102,12 @@ const toNumber = (value: unknown) => {
 }
 
 function pickCell(cell: unknown, withCredits: boolean): MarketCell {
-  const source = (cell ?? {}) as { n?: unknown; c?: unknown }
-  return withCredits ? { n: toNumber(source.n), c: toNumber(source.c) } : { n: toNumber(source.n) }
+  const source = (cell ?? {}) as { n?: unknown; c?: unknown; couponC?: unknown }
+  if (!withCredits) return { n: toNumber(source.n) }
+  // couponC 키가 없는 응답(30번 M3 적용 전)은 옛 모양 그대로 둔다.
+  return source.couponC === undefined
+    ? { n: toNumber(source.n), c: toNumber(source.c) }
+    : { n: toNumber(source.n), c: toNumber(source.c), couponC: toNumber(source.couponC) }
 }
 
 // 권한별 허용 필드만 남긴 새 행. 그 구역을 볼 권한이 없으면 null(응답에 싣지 않음).
@@ -174,6 +179,8 @@ export interface MarketSummary {
   refundCredits: number | null
   // 카드 큰 값(reports.view): 구매 C − 자료 환불 C = 순 사용 C
   netCredits: number | null
+  // 그중 쿠폰 크레딧(구매 couponC − 환불 couponC, Q8). C 가 없거나 couponC 키가 한 번도 없으면(M3 적용 전) null — 화면은 줄을 그리지 않는다.
+  couponNetCredits: number | null
   // 도넛(과목 × 구매 방식 C)
   slices: MarketSlice[]
 }
@@ -184,6 +191,8 @@ export function summarizeMarket(rows: readonly MarketDayRow[]): MarketSummary {
   let purchaseCredits = 0
   let refundCredits = 0
   let hasCredits = true
+  let couponNet = 0
+  let hasCoupon = false
   const slices = new Map<string, MarketSlice>()
   for (const row of rows) {
     for (const [subject, kinds] of Object.entries(row.purchases ?? {})) {
@@ -191,6 +200,10 @@ export function summarizeMarket(rows: readonly MarketDayRow[]): MarketSummary {
         purchaseCount += cell.n
         if (cell.c === undefined) hasCredits = false
         else purchaseCredits += cell.c
+        if (cell.couponC !== undefined) {
+          hasCoupon = true
+          couponNet += cell.couponC
+        }
         const key = `${subject}:${kind}`
         const slice = slices.get(key) ?? { subject, kind, n: 0, c: 0 }
         slice.n += cell.n
@@ -202,6 +215,10 @@ export function summarizeMarket(rows: readonly MarketDayRow[]): MarketSummary {
       refundCount += cell.n
       if (cell.c === undefined) hasCredits = false
       else refundCredits += cell.c
+      if (cell.couponC !== undefined) {
+        hasCoupon = true
+        couponNet -= cell.couponC
+      }
     }
   }
   return {
@@ -210,6 +227,7 @@ export function summarizeMarket(rows: readonly MarketDayRow[]): MarketSummary {
     purchaseCredits: hasCredits ? purchaseCredits : null,
     refundCredits: hasCredits ? refundCredits : null,
     netCredits: hasCredits ? purchaseCredits - refundCredits : null,
+    couponNetCredits: hasCredits && hasCoupon ? couponNet : null,
     slices: [...slices.values()],
   }
 }

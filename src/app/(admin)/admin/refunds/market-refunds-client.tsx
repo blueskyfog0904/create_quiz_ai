@@ -27,6 +27,7 @@ import { formatCredits } from '@/lib/admin-format'
 import { adminStatusTone } from '@/lib/admin-status-tone'
 import { MarketRemainingDownloadWarning } from '@/components/admin/market-remaining-download-warning'
 import type { MarketBundleOtherOrderCoverage } from '@/lib/market-refunds'
+import { isRevokedCouponSource } from '@/lib/credit-source-display'
 
 export interface MarketRefundRequestRow {
   id: string
@@ -73,6 +74,8 @@ interface OwnerSource {
   category: string
   status: string
   expiresAt: string | null
+  // 30번 코드 2차: 쿠폰 계통 재지급 원천이면 'coupon'(계통을 못 읽었으면 null — 분류만으로 판정)
+  originCategory?: string | null
   remainingConsumed: number
   cashRefunded: boolean
   refundOpen: boolean
@@ -466,6 +469,13 @@ export function MarketRefundsClient({ requests, isOwner }: MarketRefundsClientPr
                 <p className="font-medium">원천 {source.sourceId.slice(0, 8)} · {source.category} · {source.status}
                   {source.cashRefunded ? ' · 현금 환불 이력 있음' : ''}{source.refundOpen ? ' · 충전 환불 진행 중' : ''}{source.cancelInProgress ? ' · 결제 취소 처리 중(먼저 끝내야 함)' : ''}</p>
                 <p className="text-xs text-[var(--studio-muted)]">이 주문에서 남은 소비 {formatCredits(source.remainingConsumed)} — 아래 세 칸의 합이 이 값 이하</p>
+                {/* 30번(R5): 회수된 쿠폰 원천 — 쿠폰 분류, 또는 계통 조회로 찾은 쿠폰 계통 재지급 원천(코드 2차) */}
+                {isRevokedCouponSource({ status: source.status, sourceCategory: source.category, originCategory: source.originCategory }) && (
+                  <p className="break-keep text-xs font-medium text-[var(--admin-tone-warning-text)]">
+                    회수된 쿠폰 크레딧입니다 — &apos;지급 안 함&apos;을 권합니다. &apos;새로 지급&apos;을 고르면 되돌릴 방법이 없어요.
+                    정산 뒤 생기는 환불 부족 경보(MARKET_REFUND_SHORTFALL)는 환불 화면 경보 목록에서 사유 &apos;회수된 쿠폰 크레딧 — 보상 없음&apos;으로 해소해 주세요(해소하지 않으면 그 회원이 탈퇴할 수 없어요).
+                  </p>
+                )}
                 <div className="grid grid-cols-3 gap-2">
                   {(['restored', 'reissued', 'unrecovered'] as const).map((key) => (
                     <label key={key} className="text-xs text-[var(--studio-text)]">

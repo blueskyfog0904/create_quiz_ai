@@ -1,0 +1,31 @@
+// 30번 묶음(쿠폰) 3-9·5-0: 쿠폰 번호 정규화 예시 표. 코드 src/lib/coupon-code.ts 와 DB 함수 coupon_normalize_code 가
+// 같은 결과를 내야 한다 — 코드 시험(bundle30-coupon-code)과 DB 계약 시험(bundle30-coupon-db-contract)이 이 표를 함께 쓴다.
+// [입력, 기대 결과(저장 형식 12자, 형식 오류면 null), 설명]
+export const COUPON_CODE_NORMALIZE_EXAMPLES = [
+  ['ABCD-EFGH-JKMN', 'ABCDEFGHJKMN', '표시 형식'],
+  ['ABCDEFGHJKMN', 'ABCDEFGHJKMN', '하이픈 없음'],
+  ['abcd-efgh-jkmn', 'ABCDEFGHJKMN', '소문자'],
+  ['  abcd efgh jkmn  ', 'ABCDEFGHJKMN', '앞뒤·가운데 공백'],
+  ['abcd\tefgh\njkmn\r', 'ABCDEFGHJKMN', '탭·줄바꿈'],
+  ['ABCD EFGH　JKMN', 'ABCDEFGHJKMN', 'NBSP·전각 공백'],
+  ['ABCD–EFGH—JKMN', 'ABCDEFGHJKMN', '엔 대시·엠 대시'],
+  ['ABCD－EFGH−JKMN', 'ABCDEFGHJKMN', '전각 하이픈·빼기 기호'],
+  ['--AB-CD--EF-GH-JK-MN--', 'ABCDEFGHJKMN', '하이픈 여러 개'],
+  ['2345-6789-WXYZ', '23456789WXYZ', '숫자 포함'],
+  ['ABCD-EFGH-JKM0', null, '숫자 0'],
+  ['ABCD-EFGH-JKMO', null, '글자 O'],
+  ['ABCD-EFGH-JKM1', null, '숫자 1'],
+  ['ABCD-EFGH-JKMI', null, '글자 I'],
+  ['ABCD-EFGH-JKML', null, '글자 L'],
+  ['ABCD-EFGH-JKMU', null, '글자 U'],
+  ['abcd-efgh-jkmo', null, '소문자 o'],
+  ['ABCD-EFGH-JKM', null, '11자'],
+  ['ABCD-EFGH-JKMNP', null, '13자'],
+  ['', null, '빈 값'],
+  ['   ---   ', null, '공백·하이픈만'],
+  ['ABCD_EFGH_JKMN', null, '밑줄은 지우지 않음'],
+  ['ABCD.EFGH.JKMN', null, '점은 지우지 않음'],
+  ['ＡＢＣＤ-ＥＦＧＨ-ＪＫＭＮ', null, '전각 영문은 바꾸지 않음'],
+  ['ABCD-EFGH-JKMß', null, 'ASCII 밖 소문자(대문자로 바꾸지 않음)'],
+  ['ABCD-EFGH-JKMÑ', null, 'ASCII 밖 대문자'],
+]

@@ -157,6 +157,7 @@ export async function buildSalesReportFile(kind: SalesReportKind, period: SalesR
     csv = buildCsv(head(describeCreditWarnings(flow.warnings)), CREDIT_COLUMNS, rows)
     rowCount = rows.length
     totals = {
+      // 지급 줄 전부(관리자 지급·쿠폰 포함 — 분류별은 CSV 의 지급 줄들, 30번). 값의 정의는 바꾸지 않는다.
       grantCredits: flow.lines.filter((line) => line.line === 'grant').reduce((sum, line) => sum + line.credits, 0),
       marketUsageCredits: flow.lines.find((line) => line.line === 'market_usage_ledger')?.credits ?? 0,
       balanceActive: flow.balance.active,

@@ -13,7 +13,7 @@ import { requireAdminPagePermission } from '@/lib/admin-permissions-server'
 import { getAdminMemberDetail, type MemberDetailSection } from '@/lib/admin-member-detail-server'
 import { recordMemberAccess } from '@/lib/admin-member-access-log-server'
 import type { AdminMemberAccessField } from '@/lib/admin-member-access-log'
-import { ADMIN_GRANT_SOURCE_CATEGORIES, getAdminCreditTransactionKind } from '@/lib/admin-credit-transaction-kind'
+import { ADMIN_COUPON_SOURCE_LABELS, ADMIN_GRANT_SOURCE_CATEGORIES, getAdminCreditTransactionKind } from '@/lib/admin-credit-transaction-kind'
 import { hasAdminPermission } from '@/lib/admin-permissions'
 import { RevokeCreditButton } from './revoke-credit-button'
 import { MemberWithdrawalPanel } from './member-withdrawal-panel'
@@ -115,6 +115,9 @@ export default async function AdminMemberDetailPage({ params }: { params: Promis
   const orderHref = (tab: 'payments' | 'market', query: string) => `/admin/orders?tab=${tab}&q=${encodeURIComponent(query)}`
   // 회수: 회수 권한이 있고 본인 계정이 아닐 때, 관리자 지급분 중 쓸 수 있는(활성·만료 전) 건에만 버튼을 둔다. 판정은 회수 함수(DB)가 다시 한다.
   const canRevoke = hasAdminPermission(access, 'credits.revoke') && profile.id !== access.userId
+  // 30번(6-2): 쿠폰 계통 원천(쿠폰 + 계통 조회로 찾은 쿠폰 계통 재지급)은 기존 회수 버튼 대신 '쿠폰 화면에서 회수' 링크
+  // (쿠폰 회수는 쿠폰 화면 — coupons.manage 가 있을 때만 링크, 판정은 route·DB). 계통을 못 읽었으면 쿠폰 분류만 링크로 바뀐다.
+  const canRevokeCoupons = hasAdminPermission(access, 'coupons.manage')
   // 약관 이력 화면은 site.manage 가 필요하다(없으면 지문만 글자로).
   const canViewPolicyHistory = hasAdminPermission(access, 'site.manage')
   // 12번: 정지·메모 버튼은 화면·route·DB 가 같은 권한일 때만 보인다(로그인 차단·가림은 대표). 관리자 계정은 정지·메모 대상이 아니다.
@@ -201,7 +204,7 @@ export default async function AdminMemberDetailPage({ params }: { params: Promis
                     key: 'category',
                     header: '구분',
                     className: 'text-sm',
-                    cell: (source) => getCreditSourceCategoryLabel({ status: source.status, plan: source.plan, sourceCategory: source.source_category } as CreditSourceDisplayInput),
+                    cell: (source) => getCreditSourceCategoryLabel({ status: source.status, plan: source.plan, sourceCategory: source.source_category } as CreditSourceDisplayInput, ADMIN_COUPON_SOURCE_LABELS),
                   },
                   { key: 'remaining', header: '남은 수량', numeric: true, className: 'text-sm', cell: (source) => `${formatCount(source.remaining_credits)} / ${formatCount(source.initial_credits)}` },
                   { key: 'expiresAt', header: '만료일', className: 'text-sm', cell: (source) => (source.expires_at ? formatDateTime(source.expires_at) : '만료 없음') },
@@ -216,7 +219,13 @@ export default async function AdminMemberDetailPage({ params }: { params: Promis
                     key: 'revoke',
                     header: '회수',
                     align: 'right' as const,
-                    cell: (source: (typeof credits.sources)[number]) => (ADMIN_GRANT_SOURCE_CATEGORIES.includes(source.source_category)
+                    cell: (source: (typeof credits.sources)[number]) => (source.source_category === 'coupon' || (credits.couponLineage && source.id in credits.couponLineage)
+                      ? (canRevokeCoupons ? (
+                        <Link href={credits.couponLineage?.[source.id] ? `/admin/coupons/${credits.couponLineage[source.id]}` : '/admin/coupons'} className={`text-sm ${LINK_CLASS}`}>
+                          쿠폰 화면에서 회수
+                        </Link>
+                      ) : null)
+                      : ADMIN_GRANT_SOURCE_CATEGORIES.includes(source.source_category)
                       && source.status === 'active'
                       && !(source.expires_at && source.expires_at <= credits.databaseNow)
                       && source.remaining_credits > 0 ? (

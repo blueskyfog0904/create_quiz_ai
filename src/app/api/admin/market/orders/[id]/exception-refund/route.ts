@@ -14,6 +14,7 @@ import { createAdminClient } from '@/lib/supabase/bypass'
 import { notificationFailed, sendMemberNotification } from '@/lib/member-notifications-server'
 import { withdrawalText } from '@/lib/member-withdrawal'
 import { readMemberWithdrawalPolicy } from '@/lib/member-withdrawal-server'
+import { readCouponContentForAdmin } from '@/lib/coupon-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,7 +55,9 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
     }
     // 10번: 탈퇴 회원 주문은 화면이 현금 정산 기록으로 바뀐다. 메모 안내는 DB 문구(texts.reasonGuide).
     const reasonGuide = context.memberWithdrawn ? withdrawalText(await readMemberWithdrawalPolicy(), 'reasonGuide') : null
-    return NextResponse.json({ success: true, data: { ...context, isOwner: guard.access.role === 'owner', reasonGuide } })
+    // 30번(6-6): 현금 정산 양식의 쿠폰·무상 몫 안내 문구(DB coupon_content.admin). 못 읽으면 null — 양식이 코드의 일반 경고를 보인다.
+    const couponAdminTexts = context.memberWithdrawn ? (await readCouponContentForAdmin())?.admin ?? null : null
+    return NextResponse.json({ success: true, data: { ...context, isOwner: guard.access.role === 'owner', reasonGuide, couponAdminTexts } })
   } catch {
     return NextResponse.json({ success: false, error: '주문 정보를 불러오지 못했습니다.' }, { status: 500 })
   }

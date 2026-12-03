@@ -15,6 +15,8 @@ export const ADMIN_MEMBER_ACCESS_SCREENS = {
   'reviews.list': '후기 목록',
   dashboard: '대시보드',
   audit_log: '작업 기록·열람 기록',
+  // 30번 묶음(쿠폰) 7-5: 쿠폰 상세의 사용 기록 탭(받은 회원 이메일)
+  'coupons.redemptions': '쿠폰 사용 기록',
 } as const
 
 export type AdminMemberAccessScreen = keyof typeof ADMIN_MEMBER_ACCESS_SCREENS

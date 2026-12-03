@@ -66,6 +66,10 @@ const PAGE_REQUIREMENTS = {
   'users/page.tsx': 'members.view',
   'users/[id]/page.tsx': 'members.view',
   'credits/page.tsx': 'credits.view',
+  // 30번: 쿠폰 목록·상세·설정(세 화면 모두 coupons.view — 계획 4-5 '누가 무엇을' 표. 버튼·카드 저장은 권한별로 숨기고 route·DB 가 다시 판정)
+  'coupons/page.tsx': 'coupons.view',
+  'coupons/[id]/page.tsx': 'coupons.view',
+  'coupons/settings/page.tsx': 'coupons.view',
   'refunds/page.tsx': ['refunds.payment', 'refunds.market'],
   // 상품
   'market/products/page.tsx': 'products.edit',
@@ -220,6 +224,19 @@ const ROUTE_REQUIREMENTS = {
   'users/search/route.ts': all('credits.grant', 'GET'),
   'users/credits/limits/route.ts': all('credits.limits.manage', 'PUT'),
   'users/credits/revoke/route.ts': all('credits.revoke', 'POST'),
+  // 30번 쿠폰(계획 4-5 '누가 무엇을' 표·7-1): 가져가기·다시 보기는 distribute, 배포 취소·담당 바꾸기는 distribute 또는 manage(실행자 본인인지는 DB),
+  // 만들기·번호 추가·중지·회수·회수 미리보기·문구는 manage, 상한 설정은 coupons.limits.manage(대표는 늘 통과 — 2026-12-03 대표 답 Q7)
+  'coupons/route.ts': all('coupons.manage', 'POST'),
+  'coupons/[id]/codes/route.ts': all('coupons.manage', 'POST'),
+  'coupons/[id]/take/route.ts': all('coupons.distribute', 'POST'),
+  'coupons/[id]/distributions/[distributionId]/assignee/route.ts': all(['coupons.distribute', 'coupons.manage'], 'POST'),
+  'coupons/[id]/codes/cancel/route.ts': all(['coupons.distribute', 'coupons.manage'], 'POST'),
+  'coupons/[id]/codes/reveal/route.ts': all('coupons.distribute', 'POST'),
+  'coupons/[id]/status/route.ts': all('coupons.manage', 'POST'),
+  'coupons/[id]/revoke/route.ts': all('coupons.manage', 'POST'),
+  'coupons/[id]/revoke/preview/route.ts': all('coupons.manage', 'GET'),
+  'coupons/policy/route.ts': all('coupons.limits.manage', 'PUT'),
+  'coupons/content/route.ts': all('coupons.manage', 'PUT'),
   // 10번: 회원 탈퇴(요청 기록·익명화·가림·보류 주문 닫기·보관함 열람)는 대표만
   'users/[id]/withdrawal/route.ts': all(OWNER, 'POST'),
   // 12번: 이용 제한·해제·알림 기록(로그인 차단과 그 해제·알림 기록은 DB 함수가 대표만 받는다), 메모 추가·지우기, 메모 가림(대표)

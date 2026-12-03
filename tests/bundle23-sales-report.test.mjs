@@ -150,6 +150,40 @@ test('참고 금액: 원 미만 버림·끝수 줄, 순사용 = 총사용 − �
   assert.match(functionBody('report_credit_usage_value'),
     /plan_purchase' AND po\.id IS NOT NULL AND po\.provider_environment = 'live'\n\s+AND po\.status IN \('completed', 'refunded'\) THEN 'paid'/)
   assert.match(functionBody('report_credit_usage_value'), /THEN 'paid_test'/)
+  // 30번 쿠폰: 뿌리 분류 coupon 은 0원 줄로 이름표가 붙는다(원문 코드값 아님)
+  const couponUsage = report.buildUsageRows({ ...usage, gross: { ...usage.gross, rows: [...usage.gross.rows, { category: 'coupon', credits: 50, won: 0 }] } })
+  assert.deepEqual(couponUsage.find((row) => row.category === '쿠폰'), { section: '총사용', category: '쿠폰', credits: 50, won: 0, fraction: null })
+})
+
+test('크레딧 흐름 CSV: 줄·분류 이름표(30번 쿠폰 포함), 잔액 두 줄 + 쿠폰 키가 있을 때만 "그중 쿠폰" 줄', () => {
+  const flow = {
+    lines: [
+      { line: 'grant', category: 'admin_grant', subject: null, purchaseType: null, count: 1, credits: 500 },
+      { line: 'grant', category: 'coupon', subject: null, purchaseType: null, count: 3, credits: 3000 },
+      { line: 'expired', category: 'coupon_reissue', subject: null, purchaseType: null, count: 1, credits: -100 },
+      { line: 'coupon_revoke', category: null, subject: null, purchaseType: null, count: 1, credits: -400 },
+      { line: 'market_usage_order', category: null, subject: 'korean', purchaseType: 'bundle', count: 2, credits: -900 },
+      { line: 'new_line_from_db', category: 'new_category', subject: null, purchaseType: null, count: 1, credits: 1 },
+    ],
+    balance: { active: 9000, pendingRefund: 300, at: '2026-11-27T03:00:00Z' },
+    warnings: [],
+  }
+  const rows = report.buildCreditRows(flow)
+  assert.deepEqual(rows.map((row) => [row.line, row.category, row.subject, row.purchaseType, row.credits]), [
+    ['지급', '관리자 지급', '', '', 500],
+    ['지급', '쿠폰', '', '', 3000],
+    ['만료 소멸', '쿠폰 계통 자료 환불 재지급', '', '', -100],
+    ['쿠폰 회수', '', '', '', -400],
+    ['자료 구매 사용(주문 표 나눔)', '', '국어', '전체 구매', -900],
+    ['new_line_from_db', 'new_category', '', '', 1],
+    ['잔액(내려받은 시각, 사용 가능)', '', '', '', 9000],
+    ['잔액(내려받은 시각, 환불 진행 중)', '', '', '', 300],
+  ], '모르는 줄·분류는 원문 그대로(오류 아님), 쿠폰 키 없는 옛 응답은 잔액 두 줄')
+  const withCoupon = report.buildCreditRows({ ...flow, balance: { ...flow.balance, coupon: 2500 } })
+  assert.equal(withCoupon.length, rows.length + 1)
+  assert.deepEqual([withCoupon.at(-1).line, withCoupon.at(-1).credits], ['잔액(내려받은 시각, 그중 쿠폰 — 미사용 쿠폰 크레딧)', 2500])
+  const csv = report.buildCsv(['머리'], report.CREDIT_COLUMNS, withCoupon)
+  assert.match(csv, /\r\n"잔액\(내려받은 시각, 그중 쿠폰 — 미사용 쿠폰 크레딧\)",,,,,2500\r\n$/)
 })
 
 test('설정 문구: 필수 키 = 마이그레이션 VERIFY 목록, 없거나 비면 null, 저장은 revision·한 줄·300자', () => {

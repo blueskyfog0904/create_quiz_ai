@@ -65,10 +65,10 @@ export function CreditsClient({ transactions, totalCount, page, pageSize, query,
 
   const statsPeriod = monthlyStats ? `${monthlyStats.year}년 ${monthlyStats.month}월 (한국 시간)` : '이번 달'
   const stats = [
-    { title: '충전·지급', value: monthlyStats?.added, sub: '결제 충전, 관리자 지급, 환불 지급' },
+    { title: '충전·지급', value: monthlyStats?.added, sub: '결제 충전, 관리자 지급, 쿠폰, 환불 지급 — 원화 매출은 판매 보고서·대시보드 순 충전 매출' },
     { title: '사용', value: monthlyStats?.consumed, sub: '자료 구매 등' },
     { title: '사용 취소', value: monthlyStats?.restored, sub: '구매 환불로 되돌려 준 크레딧' },
-    { title: '환불·관리자 회수', value: monthlyStats?.recovered, sub: '결제 환불·관리자 회수로 빠진 크레딧' },
+    { title: '환불·관리자 회수', value: monthlyStats?.recovered, sub: '결제 환불·관리자 회수·쿠폰 회수로 빠진 크레딧' },
     { title: '탈퇴 소멸', value: monthlyStats?.forfeited, sub: '회원 탈퇴로 사라진 크레딧(사용 아님)' },
   ]
 

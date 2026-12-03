@@ -38,6 +38,8 @@ const PRODUCT_DUPLICATE_MIGRATION = read('supabase/migrations/20261220100000_bun
 const PRODUCT_DISPLAY_MIGRATION = read('supabase/migrations/20261221100000_bundle19_product_display.sql')
 // 28번 묶음(구매 자료 다운로드 기간): 관리자 [기한 다시 열기] 기록은 DB 함수(admin_extend_market_download)가 같은 거래에서 남긴다.
 const DOWNLOAD_PERIOD_MIGRATION = read('supabase/migrations/20261228100000_market_download_period.sql')
+// 30번 묶음(쿠폰): 만들기·번호·가져가기·배포 취소·다시 보기·담당 변경·중지·회수·상한·문구 기록은 DB 함수가 같은 거래에서 남긴다.
+const COUPON_MIGRATION = read('supabase/migrations/20261230101000_coupon_core.sql')
 const DB_FUNCTION_ACTIONS = [
   [PERMISSION_MIGRATION, 'admin_permissions_replace'],
   [PERMISSION_MIGRATION, 'admin_account_revoke'],
@@ -82,6 +84,16 @@ const DB_FUNCTION_ACTIONS = [
   [PRODUCT_DISPLAY_MIGRATION, 'market_item_display_update'],
   [PRODUCT_DISPLAY_MIGRATION, 'market_subproduct_reorder'],
   [DOWNLOAD_PERIOD_MIGRATION, 'market_download_extend'],
+  [COUPON_MIGRATION, 'coupon_create'],
+  [COUPON_MIGRATION, 'coupon_codes_generate'],
+  [COUPON_MIGRATION, 'coupon_codes_take'],
+  [COUPON_MIGRATION, 'coupon_codes_distribution_cancel'],
+  [COUPON_MIGRATION, 'coupon_codes_reveal'],
+  [COUPON_MIGRATION, 'coupon_distribution_assign'],
+  [COUPON_MIGRATION, 'coupon_status_change'],
+  [COUPON_MIGRATION, 'coupon_revoke'],
+  [COUPON_MIGRATION, 'coupon_policy_update'],
+  [COUPON_MIGRATION, 'coupon_content_update'],
 ]
 // 9번 묶음: 대표 승인 SQL 템플릿·정책 문구 스크립트(supabase/scripts)가 record_admin_audit 로 적는 종류.
 const SCRIPT_ACTIONS = readdirSync(join(ROOT, 'supabase/scripts'))

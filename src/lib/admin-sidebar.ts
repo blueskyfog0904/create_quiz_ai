@@ -10,6 +10,7 @@ import {
   MessageSquare,
   RefreshCcw,
   Settings,
+  Ticket,
   Upload,
   UserCog,
   Users,
@@ -38,6 +39,7 @@ export type AdminSidebarIconName =
   | 'refreshCcw'
   | 'fileText'
   | 'images'
+  | 'ticket'
 
 export interface AdminSidebarMenuItem {
   name: string
@@ -81,7 +83,7 @@ export const ADMIN_MARKET_MENU_HREFS = [
 ] as const
 
 // 과목과 상관없는 공통 메뉴 묶음
-export const ADMIN_PAYMENT_MENU_HREFS = ['/admin/orders', '/admin/refunds', '/admin/credits', '/admin/pricing', '/admin/reports'] as const
+export const ADMIN_PAYMENT_MENU_HREFS = ['/admin/orders', '/admin/refunds', '/admin/credits', '/admin/coupons', '/admin/pricing', '/admin/reports'] as const
 export const ADMIN_MEMBER_MENU_HREFS = ['/admin/users', '/admin/support', '/admin/notices', '/admin/faq', '/admin/notifications'] as const
 export const ADMIN_SITE_MENU_HREFS = [
   '/admin/market/images',
@@ -167,6 +169,7 @@ export const DEFAULT_ADMIN_SIDEBAR_NAVIGATION_CONFIG: AdminSidebarNavigationConf
     '/admin/footer',
     '/admin/pricing',
     '/admin/credits',
+    '/admin/coupons',
     '/admin/refunds',
     '/admin/orders',
     '/admin/reports',
@@ -213,6 +216,8 @@ export const ADMIN_SIDEBAR_MENU_REQUIREMENTS: Readonly<Record<string, AdminGuard
   '/admin/footer': 'site.manage',
   '/admin/pricing': 'pricing.manage',
   '/admin/credits': 'credits.view',
+  // 30번: 쿠폰 목록·상세·설정(세 화면 모두 coupons.view — members.view 함께 필요)
+  '/admin/coupons': 'coupons.view',
   '/admin/refunds': ['refunds.payment', 'refunds.market'],
   '/admin/orders': 'orders.view',
   // 23번: 매출·정산 CSV(reports.view — orders.view 함께 필요)
@@ -240,6 +245,7 @@ export const adminSidebarIconComponents: Record<AdminSidebarIconName, LucideIcon
   refreshCcw: RefreshCcw,
   fileText: FileText,
   images: Images,
+  ticket: Ticket,
 }
 
 function getDefaultAdminSidebarMenuItems(workspaceSubject: WorkspaceSubject): AdminSidebarMenuItem[] {
@@ -275,6 +281,8 @@ function getDefaultAdminSidebarMenuItems(workspaceSubject: WorkspaceSubject): Ad
     { name: 'Footer 설정', href: '/admin/footer', icon: 'fileText' },
     { name: '요금제 관리', href: '/admin/pricing', icon: 'creditCard' },
     { name: '크레딧 관리', href: '/admin/credits', icon: 'coins' },
+    // 30번: 크레딧 관리와 다른 아이콘(5회차 minor)
+    { name: '쿠폰', href: '/admin/coupons', icon: 'ticket' },
     { name: '환불 관리', href: '/admin/refunds', icon: 'refreshCcw' },
     { name: '주문 조회', href: '/admin/orders', icon: 'fileText' },
     { name: '매출·정산', href: '/admin/reports', icon: 'fileText' },

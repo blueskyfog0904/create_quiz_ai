@@ -15,6 +15,7 @@ import {
 import { withdrawalText } from '@/lib/member-withdrawal'
 import { readWithdrawnTicketTitle, readWithdrawnUserIdsForRedaction } from '@/lib/withdrawn-member-redaction-server'
 import { readMemberNotesSection, readMemberSuspensionSection } from '@/lib/admin-member-suspension-server'
+import { readCouponLineageSources } from '@/lib/coupon-server'
 
 // 관리자 '회원 상세'(/admin/users/[id]). 조회만 한다.
 // 구역마다 권한이 있을 때만 읽는다(권한이 없으면 조회 자체를 하지 않는다). 한 구역이 실패해도 다른 구역은 그대로 보여 준다.
@@ -57,7 +58,17 @@ async function readCredits(userId: string) {
       .limit(SOURCE_LIMIT + 1),
   ])
   if (sources.error) throw new Error(sources.error.message)
+  // 30번 코드 2차(6-2): 쿠폰 계통 원천(쿠폰 + 뿌리가 쿠폰인 재지급)에는 기존 회수 버튼 대신 '쿠폰 화면에서 회수' 링크를 둔다.
+  // 계통 조회는 따로 잡는다 — 실패해도 크레딧 구역 전체를 실패로 만들지 않고 링크 판정만 뺀다(원천 목록·잔액·기존 회수 버튼은 그대로).
+  let couponLineage: Record<string, string | null> | null = null
+  try {
+    couponLineage = Object.fromEntries((await readCouponLineageSources(userId)).map((row) => [row.sourceId, row.couponId]))
+  } catch (error) {
+    console.error('[admin-member-detail] 쿠폰 계통을 읽지 못했습니다.', { message: error instanceof Error ? error.message : String(error) })
+  }
   return {
+    // 원천 id → 쿠폰 id(맨 위 쿠폰 원천의 쿠폰, 못 찾으면 null). 이 표에 있는 원천이 쿠폰 계통이다. 읽지 못했으면 null.
+    couponLineage,
     spendableBalance: snapshot.spendableBalance,
     expiredBalance: snapshot.expiredBalance,
     nextExpirationAt: snapshot.nextExpirationAt,
@@ -68,10 +79,11 @@ async function readCredits(userId: string) {
   }
 }
 
+// resource_type: 쿠폰 회수 행을 분류보다 먼저 가린다(30번 — getAdminCreditTransactionKind).
 async function readCreditTransactions(userId: string) {
   const { data, error } = await createAdminClient()
     .from('credit_transactions')
-    .select('id, type, amount, balance_after, description, created_at, source:credit_sources!credit_transactions_source_id_fkey(source_category)')
+    .select('id, type, amount, balance_after, description, created_at, resource_type, source:credit_sources!credit_transactions_source_id_fkey(source_category)')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })

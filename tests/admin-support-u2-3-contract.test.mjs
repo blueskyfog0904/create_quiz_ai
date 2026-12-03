@@ -211,6 +211,8 @@ function loadSummary({ tableErrors = [], counts = {} } = {}) {
     '@/lib/withdrawn-member-redaction-server': {},
     // 12번: 회원 상세의 정지·메모 구역 모듈(회원 요약은 쓰지 않음)
     '@/lib/admin-member-suspension-server': {},
+    // 30번: 회원 상세 크레딧 구역의 쿠폰 계통 조회(회원 요약은 쓰지 않음)
+    '@/lib/coupon-server': {},
   }, errors)
   return { server, queries, errors }
 }

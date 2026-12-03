@@ -70,6 +70,11 @@ test('대표는 모든 메뉴, staff는 받은 권한의 메뉴와 대시보드�
   )
   // 함께 필요한 권한이 빠지면(마켓 환불에 주문 조회 없음) 그 메뉴도 보이지 않는다.
   assert.deepEqual(visibleMenus(staff('refunds.market')), ['/admin'])
+  // 30번 쿠폰: 쿠폰 메뉴는 coupons.view + members.view. 가져가기만 하는 CS 직원(distribute+view+members.view)에게도 보이고,
+  // members.view 가 빠지면(Q15) 보이지 않는다. 권한이 없는 직원은 쿠폰 메뉴가 없다.
+  assert.deepEqual(visibleMenus(staff('members.view', 'coupons.view', 'coupons.distribute')), ['/admin', '/admin/users', '/admin/coupons'])
+  assert.deepEqual(visibleMenus(staff('coupons.view', 'coupons.distribute')), ['/admin'])
+  assert.ok(!visibleMenus(staff('support.manage', 'orders.view', 'members.view', 'credits.view', 'refunds.market')).includes('/admin/coupons'))
 })
 
 test('사이드바: 권한 없는 메뉴를 숨기고, 메뉴 이름 바꾸기는 site.manage일 때만 보인다', () => {

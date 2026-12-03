@@ -223,7 +223,7 @@ test('/admin/orders: 부르는 API·가드·주소 키는 옮기기 전과 같�
     "fetch(`/api/admin/market/orders/${target.order.id}/download-extension`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedExpiresAt: period.expiresAt, newLastDay, reason: reason.trim(), supportTicketId: ticketId || null, }), })",
     'fetch(`/api/admin/orders/market?${requestKey}`)',
     'fetch(`/api/admin/orders/payments?${requestKey}`)',
-    "fetch(`/api/admin/users/${context.order.userId}/withdrawal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add_event', kind: 'market_cash_refund', refId: orderId, details: { settlementKey, amount_won: amountValue, method, note: note.trim(), item_title: context.order.itemTitle }, }), })",
+    "fetch(`/api/admin/users/${context.order.userId}/withdrawal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add_event', kind: 'market_cash_refund', refId: orderId, details: { settlementKey, amount_won: amountValue, method, note: note.trim(), item_title: context.order.itemTitle, credit_origin: buildCreditOriginSnapshot(origin), credit_origin_confirmed: originConfirmed }, }), })",
   ])
   // 28번: [기한 다시 열기] 창이 주문 자료형(type import)을 쓴다 — admin-orders-server 가 2 → 3
   assert.deepEqual(items.serverImports, ['@/lib/admin-orders-server', '@/lib/admin-orders-server', '@/lib/admin-orders-server', '@/lib/admin-permissions-server', '@/lib/admin-sidebar-server'])

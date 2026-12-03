@@ -15,11 +15,12 @@ const grant = (permission, limits = {}) => ({ permission, limits })
 const staff = (...rows) => buildAdminAccess(USER_ID, { is_admin: true, admin_role: 'staff' }, rows)
 const owner = buildAdminAccess(USER_ID, { is_admin: true, admin_role: 'owner' }, [])
 
-test('권한 항목은 계획 표의 16개 + 지급 기본 한도 변경(2026-11-18) + 회원 메모·정지(12번) + 자료 다운로드 기간 변경(28번)이고, 의존과 한도 키가 표와 같다', () => {
+test('권한 항목은 계획 표의 16개 + 지급 기본 한도 변경(2026-11-18) + 회원 메모·정지(12번) + 자료 다운로드 기간 변경(28번) + 쿠폰 4개(30번)이고, 의존과 한도 키가 표와 같다', () => {
   assert.deepEqual(ADMIN_PERMISSION_KEYS, [
     'support.manage', 'content.manage', 'orders.view', 'members.view', 'members.memo', 'members.suspend', 'credits.view', 'credits.grant', 'credits.limits.manage', 'credits.revoke',
     'refunds.market', 'refunds.payment', 'products.edit', 'products.delete', 'storefront.edit', 'reviews.manage',
     'pricing.manage', 'site.manage', 'purchase.periods.manage', 'reports.view',
+    'coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage',
   ])
   const shape = (key) => [ADMIN_PERMISSIONS[key].requires, Object.keys(ADMIN_PERMISSIONS[key].limits)]
   assert.deepEqual(shape('credits.grant'), [['members.view', 'credits.view'], ['per_grant', 'per_day']])
@@ -36,12 +37,20 @@ test('권한 항목은 계획 표의 16개 + 지급 기본 한도 변경(2026-11
   assert.deepEqual(shape('refunds.payment'), [['orders.view'], []])
   assert.deepEqual(shape('products.delete'), [['products.edit'], []])
   assert.deepEqual(shape('reports.view'), [['orders.view'], []])
+  // 30번(쿠폰 계획 4-5): requires 를 평평하게 나열한다 — coupons.view 의 의존(members.view)을 가져가기·관리·상한 설정에도 함께 적는다.
+  assert.deepEqual(shape('coupons.view'), [['members.view'], []])
+  for (const key of ['coupons.distribute', 'coupons.manage', 'coupons.limits.manage']) {
+    assert.deepEqual(shape(key), [['members.view', 'coupons.view'], []], key)
+  }
 
   for (const key of ADMIN_PERMISSION_KEYS) {
     assert.ok(ADMIN_PERMISSIONS[key].label.length > 0, key)
-    // 의존은 목록 안의 키여야 하고, 한 단계뿐이다(판정이 한 단계만 본다).
+    // 의존은 목록 안의 키여야 하고, 판정이 한 단계만 보므로 의존의 의존도 이 키의 의존에 평평하게 들어 있어야 한다(30번 coupons.* — 계획 4-5).
     for (const required of ADMIN_PERMISSIONS[key].requires) {
-      assert.deepEqual(ADMIN_PERMISSIONS[required]?.requires, [], `${key} → ${required}`)
+      assert.ok(ADMIN_PERMISSIONS[required], `${key} → ${required}`)
+      for (const nested of ADMIN_PERMISSIONS[required].requires) {
+        assert.ok(ADMIN_PERMISSIONS[key].requires.includes(nested), `${key} → ${required} → ${nested}`)
+      }
     }
   }
 })
@@ -392,4 +401,44 @@ test('관리자 계정 관리는 대표만: 페이지·route 가드, 새 계정�
   }
   assert.doesNotMatch(withdraw, /createAdminClient\(\)/)
   assert.match(withdraw, /if \(profileLookupError\) \{\s*throw new Error/)
+})
+
+// 30번 쿠폰(계획 9절 단계 5 — 운영에 직원 계정이 1개뿐이고 coupons.* 조합을 만들려면 운영 권한 표 쓰기가 필요해 화면 확인 대신 이 조합 시험으로 본다).
+test('30번 쿠폰 권한 조합: 페이지(coupons.view)·route 가드·상한 카드 저장(canEdit)·문구 카드 저장', () => {
+  const pageGuard = (path) => read(path).match(/requireAdminPagePermission\('([^']+)'\)/)[1]
+  for (const path of ['src/app/(admin)/admin/coupons/page.tsx', 'src/app/(admin)/admin/coupons/[id]/page.tsx', 'src/app/(admin)/admin/coupons/settings/page.tsx']) {
+    assert.equal(pageGuard(path), 'coupons.view', path)
+  }
+  const settings = read('src/app/(admin)/admin/coupons/settings/page.tsx')
+  assert.match(settings, /canEdit=\{hasAdminPermission\(access, 'coupons\.limits\.manage'\)\}/)
+  assert.match(settings, /<CouponContentCard content=\{content\} canEdit=\{hasAdminPermission\(access, 'coupons\.manage'\)\} \/>/)
+
+  // 가져가기만 하는 CS 직원(distribute + view + members.view)은 쿠폰 화면을 열고 가져가기·다시 보기 route 를 통과한다.
+  const cs = staff(grant('members.view'), grant('coupons.view'), grant('coupons.distribute'))
+  assert.equal(hasAdminPermission(cs, 'coupons.view'), true)
+  assert.equal(meetsAdminRequirement(cs, 'coupons.distribute'), true)
+  assert.equal(meetsAdminRequirement(cs, ['coupons.distribute', 'coupons.manage']), true)
+  assert.equal(meetsAdminRequirement(cs, 'coupons.manage'), false)
+  assert.equal(hasAdminPermission(cs, 'coupons.limits.manage'), false)
+  // members.view 가 빠지면(Q15) 페이지도 route 도 막힌다(평평한 requires — 4-5).
+  const noMembers = staff(grant('coupons.view'), grant('coupons.distribute'))
+  assert.equal(hasAdminPermission(noMembers, 'coupons.view'), false)
+  assert.equal(meetsAdminRequirement(noMembers, 'coupons.distribute'), false)
+  // 권한 없는 직원은 쿠폰 메뉴·페이지·route 모두 실패
+  const none = staff()
+  for (const requirement of ['coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage', ['coupons.distribute', 'coupons.manage']]) {
+    assert.equal(meetsAdminRequirement(none, requirement), false, JSON.stringify(requirement))
+  }
+  // 상한 카드: coupons.limits.manage + view + members.view 직원은 저장 가능, 그 권한이 없는 manage 직원은 읽기 전용, 대표는 항상 저장 가능
+  const limits = staff(grant('members.view'), grant('coupons.view'), grant('coupons.limits.manage'))
+  assert.equal(hasAdminPermission(limits, 'coupons.limits.manage'), true)
+  assert.equal(hasAdminPermission(limits, 'coupons.manage'), false, '상한 권한만으로 문구·만들기는 못 한다')
+  const manager = staff(grant('members.view'), grant('coupons.view'), grant('coupons.manage'))
+  assert.equal(hasAdminPermission(manager, 'coupons.limits.manage'), false)
+  assert.equal(hasAdminPermission(manager, 'coupons.manage'), true)
+  assert.equal(meetsAdminRequirement(manager, 'coupons.distribute'), false, 'manage 만 있는 직원은 가져가지 못한다(역할 분리)')
+  assert.equal(hasAdminPermission(staff(grant('coupons.view'), grant('coupons.limits.manage')), 'coupons.limits.manage'), false)
+  for (const requirement of ['coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage']) {
+    assert.equal(hasAdminPermission(owner, requirement), true, requirement)
+  }
 })

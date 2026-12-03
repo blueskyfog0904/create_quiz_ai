@@ -11,14 +11,31 @@ import { useAdminConfirm } from '@/components/admin/kit/admin-confirm-dialog'
 import { AdminNotice } from '@/components/admin/kit/admin-notice'
 import { AdminTableState } from '@/components/admin/kit/admin-table-state'
 import { ADMIN_TONE_CLASSES } from '@/components/admin/kit/admin-tone-classes'
-import { formatCount, formatCredits } from '@/lib/admin-format'
+import { formatCount, formatCredits, formatWon } from '@/lib/admin-format'
 import type { MarketOrderRefundContext } from '@/lib/market-refunds'
+import type { CouponContent } from '@/lib/coupon-content'
+import {
+  buildCreditOriginSnapshot,
+  checkWithdrawnCashRefundOrigin,
+  CREDIT_ORIGIN_BUCKET_LABELS,
+  CREDIT_ORIGIN_BUCKETS,
+  parseMarketOrderCreditOrigin,
+  type CreditOriginAmounts,
+  type MarketOrderCreditOrigin,
+} from '@/lib/coupon-credit-origin'
 import { MarketRemainingDownloadWarning } from '@/components/admin/market-remaining-download-warning'
 
 interface MarketExceptionRefundDialogProps {
   orderId: string | null
   onClose: () => void
   onDone: () => void
+}
+
+// GET 응답: 문맥 + 대표 여부·탈퇴 회원 메모 안내(DB)·30번 쿠폰 관리자 문구(DB coupon_content.admin — 탈퇴 회원 주문일 때만, 못 읽으면 null)
+type ExceptionRefundContext = MarketOrderRefundContext & {
+  isOwner: boolean
+  reasonGuide?: string | null
+  couponAdminTexts?: CouponContent['admin'] | null
 }
 
 type ClaimType = 'defect' | 'withdrawal'
@@ -33,7 +50,7 @@ function toLocalInputValue(date: Date) {
 
 // 관리자 예외 환불(8번). 판정·금액·한도·대표 전용 경로는 DB 함수가 잠금 아래에서 다시 한다 — 화면은 보여 주고 미리보기만.
 export function MarketExceptionRefundDialog({ orderId, onClose, onDone }: MarketExceptionRefundDialogProps) {
-  const [context, setContext] = useState<(MarketOrderRefundContext & { isOwner: boolean; reasonGuide?: string | null }) | null>(null)
+  const [context, setContext] = useState<ExceptionRefundContext | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [claimType, setClaimType] = useState<ClaimType>('defect')
   const [claimChannel, setClaimChannel] = useState<ClaimChannel>('ticket')
@@ -324,8 +341,17 @@ type CashRefundMethod = 'original_method' | 'bank_transfer'
 
 // 10번(계획 6-4): 탈퇴(익명화)한 회원에게는 크레딧으로 환불할 수 없다(DB 가 MEMBER_WITHDRAWN 으로 거절).
 // 법정 환불(하자 등)은 대표가 원래 결제수단이나 계좌로 정산하고, 보관함 추가 기록(market_cash_refund)으로 남긴다. 주문 상태는 바꾸지 않는다.
+// 30번(6-6): 계통별 몫 한 줄(유상 X C / 쿠폰 계통 Y C / 그 밖의 무상 Z C / 확인 불가 U C)
+function creditOriginLine(origin: MarketOrderCreditOrigin, key: keyof CreditOriginAmounts) {
+  return CREDIT_ORIGIN_BUCKETS.map((bucket) => `${CREDIT_ORIGIN_BUCKET_LABELS[bucket]} ${formatCredits(origin[bucket][key])}`).join(' / ')
+}
+
+// 쿠폰 문구(DB)를 못 읽었을 때의 코드 일반 경고·확인 칸 이름(관리자 내부 안내 — 6-6 4)
+const CREDIT_ORIGIN_FALLBACK_WARNING = '크레딧 출처를 확인하세요. 쿠폰·무상 크레딧으로 산 몫은 현금 정산 대상이 아닙니다.'
+const CREDIT_ORIGIN_FALLBACK_CONFIRM = '크레딧 출처를 확인했고, 쿠폰·무상 크레딧으로 산 몫은 정산 금액에서 뺐습니다'
+
 function WithdrawnCashRefundForm({ context, orderId, onClose, onDone }: {
-  context: MarketOrderRefundContext & { isOwner: boolean; reasonGuide?: string | null }
+  context: ExceptionRefundContext
   orderId: string
   onClose: () => void
   onDone: () => void
@@ -336,8 +362,15 @@ function WithdrawnCashRefundForm({ context, orderId, onClose, onDone }: {
   const [submitting, setSubmitting] = useState(false)
   // 정산 식별값: 이 창에서 남기는 정산 한 건. 같은 정산을 두 번 눌러도 한 건만 남고, 같은 주문의 다른 정산은 새 창에서 새 값으로 남는다.
   const [settlementKey] = useState(() => crypto.randomUUID())
+  // 30번(6-6): 아직 환불 안 된 몫을 계통별로 보이고, 쿠폰·무상·확인 불가 몫이 있거나 출처·문구를 모르면 확인 칸을 체크해야 기록할 수 있다.
+  const origin = parseMarketOrderCreditOrigin(context.creditOrigin)
+  const originCheck = checkWithdrawnCashRefundOrigin(origin)
+  const couponTexts = context.couponAdminTexts ?? null
+  const originConfirmRequired = originCheck.confirmRequired || couponTexts === null
+  const [originConfirmed, setOriginConfirmed] = useState(false)
   const amountValue = Number(amount)
   const ready = Number.isInteger(amountValue) && amountValue > 0 && note.trim().length > 0
+    && (!originConfirmRequired || originConfirmed)
 
   const submit = async () => {
     if (!ready) return
@@ -350,7 +383,7 @@ function WithdrawnCashRefundForm({ context, orderId, onClose, onDone }: {
           action: 'add_event',
           kind: 'market_cash_refund',
           refId: orderId,
-          details: { settlementKey, amount_won: amountValue, method, note: note.trim(), item_title: context.order.itemTitle },
+          details: { settlementKey, amount_won: amountValue, method, note: note.trim(), item_title: context.order.itemTitle, credit_origin: buildCreditOriginSnapshot(origin), credit_origin_confirmed: originConfirmed },
         }),
       })
       const result = await response.json().catch(() => null)
@@ -373,6 +406,30 @@ function WithdrawnCashRefundForm({ context, orderId, onClose, onDone }: {
         <p role="note" className={`rounded-[var(--studio-radius-control)] border px-3 py-2 ${ADMIN_TONE_CLASSES.warning}`}>
           탈퇴 회원 주문입니다. 크레딧으로 환불할 수 없습니다. 하자 등 법에 따른 환불은 대표가 원래 결제수단이나 계좌로 정산한 뒤 여기에 기록합니다(주문 상태는 바뀌지 않습니다).
         </p>
+        <section aria-label="크레딧 출처" className="space-y-2">
+          {origin ? (
+            <div className="space-y-1 rounded-[var(--studio-radius-control)] border border-[var(--studio-border)] bg-[var(--studio-background)] px-3 py-2">
+              <p className="break-keep font-medium text-[var(--studio-ink)]">아직 환불 안 된 몫: {creditOriginLine(origin, 'remaining')}</p>
+              <p className="break-keep text-xs text-[var(--studio-muted)]">쓴 몫: {creditOriginLine(origin, 'consumed')}</p>
+              <p className="break-keep text-xs text-[var(--studio-muted)]">이미 환불된 몫: {creditOriginLine(origin, 'refunded')}</p>
+            </div>
+          ) : null}
+          {originCheck.originUnknown || couponTexts === null ? (
+            <AdminNotice kind="warning">
+              {originCheck.originUnknown && couponTexts ? couponTexts.withdrawnCashRefundOriginUnknown : CREDIT_ORIGIN_FALLBACK_WARNING}
+            </AdminNotice>
+          ) : (
+            <AdminNotice kind="info">{couponTexts.withdrawnCashRefundNotice}</AdminNotice>
+          )}
+          {origin && originCheck.noPaidRemaining ? (
+            <AdminNotice kind="warning">남은 몫에 유상(충전) 크레딧이 없어요.</AdminNotice>
+          ) : null}
+          {originCheck.priorCashRefund ? (
+            <AdminNotice kind="warning">
+              이 주문에 이미 현금 정산 기록이 있어요 — {formatCount(originCheck.priorCashRefund.count, '건')} · 합계 {formatWon(originCheck.priorCashRefund.amountWon)}
+            </AdminNotice>
+          ) : null}
+        </section>
         {context.isOwner ? (
           <>
             <label className="block">
@@ -389,6 +446,12 @@ function WithdrawnCashRefundForm({ context, orderId, onClose, onDone }: {
               <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={1000} />
               {context.reasonGuide ? <span className="mt-1 block text-xs text-[var(--studio-muted)]">{context.reasonGuide}</span> : null}
             </label>
+            {originConfirmRequired ? (
+              <label className="flex min-h-11 items-start gap-2">
+                <input type="checkbox" className="mt-1" checked={originConfirmed} onChange={(event) => setOriginConfirmed(event.target.checked)} />
+                <span className="break-keep">{couponTexts?.withdrawnCashRefundConfirm ?? CREDIT_ORIGIN_FALLBACK_CONFIRM}</span>
+              </label>
+            ) : null}
           </>
         ) : (
           <p className="text-[var(--studio-text)]">현금 정산 기록은 대표 계정만 남길 수 있습니다.</p>

@@ -54,6 +54,12 @@ export const ADMIN_PERMISSIONS = {
   // 28번 묶음(2-3): 구매 고지 카드의 두 숫자 저장만. 카드가 사이트 기본 정보 화면에 있어 site.manage 가 함께 필요하다.
   'purchase.periods.manage': { label: '자료 다운로드 기간(보관 일수·받은 뒤 일수) 변경', requires: ['site.manage'], limits: {} },
   'reports.view': { label: '매출 집계·CSV 내보내기', requires: ['orders.view'], limits: {} },
+  // 30번 묶음(쿠폰, 계획 4-5): requires 는 평평하게 나열한다(requiredPermissions 가 한 단계만 본다). DB 함수 coupon_actor_allowed 도 같은 목록을 본다.
+  // coupons.limits.manage 는 credits.limits.manage 처럼 상한 설정(coupon_policy)을 바꾸는 직원 권한 — 바꾸면 대표 알림(2026-12-03 대표 답 Q7).
+  'coupons.view': { label: '쿠폰 보기', requires: ['members.view'], limits: {} },
+  'coupons.distribute': { label: '쿠폰 번호 가져가기', requires: ['members.view', 'coupons.view'], limits: {} },
+  'coupons.manage': { label: '쿠폰 발급·관리', requires: ['members.view', 'coupons.view'], limits: {} },
+  'coupons.limits.manage': { label: '쿠폰 상한 설정 변경(직원)', requires: ['members.view', 'coupons.view'], limits: {} },
 } as const satisfies Record<string, AdminPermissionDefinition>
 
 export type AdminPermissionKey = keyof typeof ADMIN_PERMISSIONS

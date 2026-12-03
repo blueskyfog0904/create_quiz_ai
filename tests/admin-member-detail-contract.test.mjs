@@ -81,6 +81,8 @@ function loadDetail({ profileRow = profile, profileError = null, tableErrors = [
         return { withdrawn: withdrawnAt !== null, notes: [] }
       },
     },
+    // 30번 코드 2차: 크레딧 구역의 쿠폰 계통 조회(실패 격리는 tests/bundle30-coupon-display.test.mjs 가 본다)
+    '@/lib/coupon-server': { readCouponLineageSources: async () => [] },
   }, errors)
   return { server, queries, calls, errors }
 }

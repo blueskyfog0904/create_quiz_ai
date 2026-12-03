@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Coins, RotateCcw } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Coins, Loader2, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import { StudioEmptyState } from '@/components/design-system'
 import { StudioListPagination } from '@/components/design-system/studio-list-pagination'
@@ -20,10 +20,15 @@ import {
   StudioDialogPanel,
   StudioDialogTitle,
 } from '@/components/design-system/studio-dialog'
-import { getCreditSourceCategoryLabel, type CreditSourceCategory } from '@/lib/credit-source-display'
+import { getCreditSourceCategoryLabel, isRevokedCouponSource, type CreditSourceCategory } from '@/lib/credit-source-display'
+import { pickCouponLedgerTexts, type CouponContent } from '@/lib/coupon-content'
+import { formatCouponCodeInput } from '@/lib/coupon-code'
+import { COUPON_REDEEM_GENERAL_ERROR } from '@/lib/coupon-redeem'
+import { redirectToConsentIfRequired } from '@/lib/consent-client'
 import { formatKstDate, formatKstDateTime } from '@/lib/kst-date-format'
 import { formatMarketRefundLastDay } from '@/lib/market-refund-rules'
 import {
+  getCreditTransactionBadgeTone,
   getCreditTransactionDescription,
   getCreditTransactionTypeLabel,
 } from '@/lib/credit-transaction-display'
@@ -43,6 +48,8 @@ export interface CreditSourceItem {
   purchased_at: string
   expires_at: string | null
   source_category: CreditSourceCategory
+  // 30번 코드 2차: 재지급 연결을 따라간 맨 위 원천 분류('coupon' 이면 쿠폰 계통). 계통 조회를 안 했거나 실패하면 null.
+  originCategory?: string | null
   canRefund: boolean
   // 이 원천의 환불 판정을 읽지 못함(잔액·내역은 그대로, 환불 칸만 안내)
   refundCheckFailed: boolean
@@ -61,6 +68,8 @@ export interface CreditTransactionItem {
   balance_after: number
   description: string
   created_at: string
+  // 30번: 쿠폰 받기·회수 거래는 이름표 글자가 아니라 이 값으로 배지 색을 정한다(대표가 문구를 고쳐도 색이 그대로).
+  resource_type?: string | null
   source?: {
     source_category: CreditSourceCategory
   } | null
@@ -77,6 +86,10 @@ interface CreditsViewProps {
   // DB 문구(채운 문장). 비면 일반 문구로 대체한다.
   creditsGuide: string | null
   refundRequestConfirm: string[]
+  // 30번 쿠폰 회원 문구(DB). 없으면 쿠폰 이름표는 기존 공통 단어로 보인다.
+  couponContent: CouponContent | null
+  // 30번: 회원 입력 스위치(coupon_policy.redeemEnabled)가 켜져 있고 문구를 읽었을 때만 참 — 거짓이면 쿠폰 등록 카드를 그리지 않는다(page 서버에서 판정).
+  couponRedeemEnabled: boolean
 }
 
 const REFUND_CHECK_FAILED_TEXT = '확인하지 못했습니다'
@@ -212,6 +225,93 @@ function HistoryFilterBar({
   )
 }
 
+// 30번 쿠폰 등록 카드(7-3). 글자는 모두 DB 문구(coupon_content.member), 결과 안내는 route 가 DB 문구로 만든 것.
+// 요청 키는 번호를 바꿀 때마다 새로(같은 번호를 다시 누르면 같은 키 — 응답을 못 받고 다시 눌러도 두 번 받지 않음), 성공하면 비운다.
+function CouponRedeemCard({ content, onRedeemed }: { content: CouponContent; onRedeemed: () => void }) {
+  const [code, setCode] = useState('')
+  const [requestKey, setRequestKey] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (submitting || code.trim() === '') return
+    const key = requestKey ?? crypto.randomUUID()
+    setRequestKey(key)
+    setSubmitting(true)
+    try {
+      const response = await fetch('/api/credits/coupons/redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, requestKey: key }),
+      })
+      const body = await response.json().catch(() => null)
+      // 동의 미완료는 다른 회원 화면과 같은 공용 처리(동의 화면 이동). 정지·관리자 ID 등은 route 가 준 안내를 보인다.
+      if (redirectToConsentIfRequired(response.status, body)) return
+      if (response.ok && body?.ok === true) {
+        // 문구를 못 읽었으면(route message null) 숫자로 — 기존 공통 단어
+        const credits = typeof body.credits === 'number' ? body.credits : null
+        setResult({ ok: true, message: body.message ?? (credits !== null ? `크레딧 ${credits.toLocaleString()}개 지급` : '') })
+        setCode('')
+        setRequestKey(null)
+        onRedeemed()
+        return
+      }
+      setResult({ ok: false, message: body?.message ?? body?.error ?? COUPON_REDEEM_GENERAL_ERROR })
+    } catch {
+      setResult({ ok: false, message: COUPON_REDEEM_GENERAL_ERROR })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="coupon-redeem-title" className={`mt-4 ${cardClassName}`}>
+      <h2 id="coupon-redeem-title" className="text-base font-bold text-[var(--studio-ink)]">{content.member.cardTitle}</h2>
+      <p className="mt-1 break-keep text-sm text-[var(--studio-muted)]">{content.member.cardDescription}</p>
+      <form onSubmit={(event) => void submit(event)} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="min-w-0 flex-1">
+          <label htmlFor="coupon-code" className="mb-1.5 block text-sm font-medium text-[var(--studio-ink)]">
+            {content.member.inputLabel}
+          </label>
+          <input
+            id="coupon-code"
+            type="text"
+            inputMode="text"
+            autoCapitalize="characters"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={40}
+            value={code}
+            placeholder={content.member.inputPlaceholder}
+            aria-describedby={result ? 'coupon-redeem-result' : undefined}
+            onChange={(event) => {
+              setCode(formatCouponCodeInput(event.target.value))
+              setRequestKey(crypto.randomUUID())
+              setResult(null)
+            }}
+            className={`${controlClassName} w-full tracking-wider`}
+          />
+        </div>
+        <Button type="submit" variant="brand" className="min-h-11 px-5" disabled={submitting || code.trim() === ''} aria-busy={submitting}>
+          {submitting && <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />}
+          {content.member.submitLabel}
+        </Button>
+      </form>
+      <div id="coupon-redeem-result" role="status" aria-live="polite">
+        {result && result.message !== '' && (
+          <p className={`mt-3 flex items-start gap-1.5 break-keep text-sm font-medium ${result.ok ? 'text-[var(--studio-primary)]' : 'text-[var(--studio-danger)]'}`}>
+            {result.ok
+              ? <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+              : <AlertCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}
+            <span>{result.message}</span>
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}
+
 export function CreditsView({
   balance,
   spendableBalance,
@@ -222,8 +322,11 @@ export function CreditsView({
   transactions,
   creditsGuide,
   refundRequestConfirm,
+  couponContent,
+  couponRedeemEnabled,
 }: CreditsViewProps) {
   const router = useRouter()
+  const couponTexts = pickCouponLedgerTexts(couponContent)
   const [refundSourceId, setRefundSourceId] = useState<string | null>(null)
   // 환불 요청이 접수됐을 때 띄우는 알림 창의 글(서버가 준 글). 확인을 누르면 비운다.
   const [refundDoneMessage, setRefundDoneMessage] = useState<string | null>(null)
@@ -306,6 +409,15 @@ export function CreditsView({
       )
     }
 
+    // 회수된 쿠폰 크레딧은 '환불 완료'가 아니라 회수(현금 환불로 오해하지 않게). 문구가 없으면 공통 단어 '회수'.
+    if (isRevokedCouponSource({ status: source.status, sourceCategory: source.source_category, originCategory: source.originCategory })) {
+      return (
+        <span className={`${badgeBaseClassName} bg-[var(--studio-background)] text-[var(--studio-muted)]`}>
+          {couponContent?.member.revokedBadge ?? '회수'}
+        </span>
+      )
+    }
+
     switch (source.status) {
       case 'active':
         return (
@@ -335,11 +447,12 @@ export function CreditsView({
   }
 
   const getTypeBadge = (transaction: CreditTransactionItem) => {
-    const label = getCreditTransactionTypeLabel(transaction)
+    const label = getCreditTransactionTypeLabel(transaction, couponTexts)
+    const tone = getCreditTransactionBadgeTone(transaction, label)
     const className =
-      label === '충전' || label === '지급'
+      tone === 'grant'
         ? `${badgeBaseClassName} bg-[var(--studio-primary-soft)] text-[var(--studio-primary)]`
-        : label === '환불' || label === '회수'
+        : tone === 'recovery'
           ? `${badgeBaseClassName} bg-[var(--studio-highlight)] text-[var(--studio-ink)]`
           : `${badgeBaseClassName} bg-[var(--studio-background)] text-[var(--studio-muted)]`
 
@@ -353,6 +466,8 @@ export function CreditsView({
     { value: 'system_refund', label: '환불' },
     { value: 'bonus', label: '보너스' },
     { value: 'legacy_unknown', label: '기타 지급' },
+    // 30번: 쿠폰 원천 거르기(이름은 DB 문구 — 못 읽으면 옵션을 두지 않는다)
+    ...(couponContent ? [{ value: 'coupon', label: couponContent.member.filterLabel }] : []),
   ]
 
   const transactionTypeOptions = [
@@ -406,6 +521,11 @@ export function CreditsView({
         <Link href="/mypage/payments" className="inline-flex min-h-11 items-center underline underline-offset-4 hover:text-[var(--studio-ink)]">결제 내역</Link>
         <Link href="/terms/refund" className="inline-flex min-h-11 items-center underline underline-offset-4 hover:text-[var(--studio-ink)]">취소/환불정책</Link>
       </p>
+
+      {/* 30번 쿠폰 등록: 회원 입력 스위치가 꺼져 있거나 문구를 못 읽으면 그리지 않는다 */}
+      {couponRedeemEnabled && couponContent && (
+        <CouponRedeemCard content={couponContent} onRedeemed={() => router.refresh()} />
+      )}
 
       {/* 구매/거래 내역 탭 */}
       <Tabs value={sourceQuery.params.get('tab') === 'transactions' ? 'transactions' : 'sources'} onValueChange={(tab) => sourceQuery.update({ tab })} className="mt-8 gap-0">
@@ -494,7 +614,7 @@ export function CreditsView({
                               status: source.status,
                               plan: source.plan,
                               sourceCategory: source.source_category,
-                            })}
+                            }, couponTexts)}
                           </td>
                           <td className="px-4 py-3 text-right">
                             {source.initial_credits.toLocaleString()}
@@ -589,7 +709,7 @@ export function CreditsView({
                           </td>
                           <td className="px-4 py-3">{getTypeBadge(tx)}</td>
                           <td className="break-keep px-4 py-3">
-                            {getCreditTransactionDescription(tx)}
+                            {getCreditTransactionDescription(tx, couponTexts)}
                           </td>
                           <td
                             className={`px-4 py-3 text-right font-semibold ${
@@ -634,7 +754,7 @@ export function CreditsView({
                       status: refundSource.status,
                       plan: refundSource.plan,
                       sourceCategory: refundSource.source_category,
-                    })}
+                    }, couponTexts)}
                   </strong>{' '}
                   ({refundSource.initial_credits.toLocaleString()} 크레딧)에 대한 환불을 신청합니다.
                 </>
