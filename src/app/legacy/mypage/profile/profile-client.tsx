@@ -7,6 +7,8 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
+import { isCaptchaError } from '@/lib/turnstile'
 import { useRouter } from 'next/navigation'
 import { Database } from '@/types/supabase'
 
@@ -21,6 +23,8 @@ export function ProfileClient({ profile, fallbackEmail }: ProfileClientProps) {
   const router = useRouter()
   const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [isCurrentPasswordVerified, setIsCurrentPasswordVerified] = useState(false)
+  // 31번: 기능 스위치(DB)로 닫혀 있어도 다시 열 수 있으므로 같은 방식으로 캡챠 토큰을 붙인다
+  const turnstile = useTurnstileGate(isChangingPassword && !isCurrentPasswordVerified)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -104,6 +108,8 @@ export function ProfileClient({ profile, fallbackEmail }: ProfileClientProps) {
     setIsSubmitting(true)
     const supabase = createClient()
     const email = profile?.email || fallbackEmail
+    const captchaToken = turnstile.token
+    const statusAtSubmit = turnstile.status
 
     try {
       if (!email) {
@@ -113,10 +119,11 @@ export function ProfileClient({ profile, fallbackEmail }: ProfileClientProps) {
       const { error: currentPasswordError } = await supabase.auth.signInWithPassword({
         email,
         password: currentPassword,
+        ...(captchaToken ? { options: { captchaToken } } : {}),
       })
 
       if (currentPasswordError) {
-        throw new Error('기존 비밀번호가 올바르지 않습니다.')
+        throw new Error(isCaptchaError(currentPasswordError) ? turnstile.failureMessage(statusAtSubmit) : '기존 비밀번호가 올바르지 않습니다.')
       }
 
       setIsCurrentPasswordVerified(true)
@@ -127,6 +134,7 @@ export function ProfileClient({ profile, fallbackEmail }: ProfileClientProps) {
       toast.error(message)
     } finally {
       setIsSubmitting(false)
+      turnstile.reset()
     }
   }
 
@@ -264,8 +272,10 @@ export function ProfileClient({ profile, fallbackEmail }: ProfileClientProps) {
                     />
                   </div>
 
+                  <TurnstileField gate={turnstile} />
+
                   <div className="flex gap-2">
-                    <Button type="button" onClick={handleVerifyCurrentPassword} disabled={isSubmitting}>
+                    <Button type="button" onClick={handleVerifyCurrentPassword} disabled={isSubmitting || turnstile.submitBlocked}>
                       {isSubmitting ? '확인 중...' : '기존 비밀번호 확인'}
                     </Button>
                     <Button

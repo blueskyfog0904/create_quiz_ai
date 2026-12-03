@@ -183,7 +183,8 @@ const MY_PASSWORD = 'src/app/(admin)/admin/my-password'
 test('/admin/my-password: 부르는 API·가드·확인 조건은 옮기기 전과 같다', () => {
   const items = parityItems(MY_PASSWORD)
   assert.deepEqual(items.fetch, [
-    "fetch('/api/admin/my-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword, newPassword }), })",
+    // 31번: 현재 비밀번호 확인(서버의 로그인 호출)에 캡챠 토큰을 함께 보낸다
+    "fetch('/api/admin/my-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword, newPassword, ...(captchaToken ? { captchaToken } : {}) }), })",
   ])
   assert.deepEqual(items.serverImports, [])
   assert.deepEqual(items.db, [])
@@ -197,7 +198,7 @@ test('/admin/my-password: 부르는 API·가드·확인 조건은 옮기기 전�
   for (const fragment of [
     'if (newPassword.length < ADMIN_PASSWORD_MIN_LENGTH) {',
     'if (newPassword !== confirmPassword) {',
-    'disabled={isSaving || !currentPassword || !newPassword || !confirmPassword}',
+    'disabled={isSaving || !currentPassword || !newPassword || !confirmPassword || turnstile.submitBlocked}',
     "{isSaving ? '변경 중…' : '비밀번호 변경'}",
   ]) {
     assert.ok(client.includes(fragment), fragment)

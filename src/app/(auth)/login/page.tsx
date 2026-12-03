@@ -12,6 +12,8 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { normalizeAuthNextPath } from '@/lib/auth-paths'
 import { ACCOUNT_BLOCKED_LOGIN_ERROR, MEMBER_SUSPENSION_FALLBACK_TEXTS } from '@/lib/member-suspension'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
+import { TURNSTILE_RESPONSE_FIELD } from '@/lib/turnstile'
 
 const errorMessages: Record<string, string> = {
   access_denied: '카카오 로그인 동의가 취소되었습니다. 다시 시도해주세요.',
@@ -42,6 +44,7 @@ function getKakaoErrorMessage(error: string | null, description: string | null) 
 function LoginContent() {
   const [isLoading, setIsLoading] = useState(false)
   const searchParams = useSearchParams()
+  const turnstile = useTurnstileGate()
 
   const next = normalizeAuthNextPath(searchParams.get('next'))
   const errorCode = searchParams.get('error')
@@ -65,10 +68,16 @@ function LoginContent() {
 
   async function handleEmailLogin(formData: FormData) {
     setIsLoading(true)
+    // 31번: 보내는 토큰은 state 하나로(숨은 입력에 이미 쓴 토큰이 남아 있어도 덮어쓴다)
+    formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
+    const statusAtSubmit = turnstile.status
     try {
       const result = await login(formData)
-      
-      if (result && 'code' in result && result.code === ACCOUNT_BLOCKED_LOGIN_ERROR) {
+
+      if (result && 'captchaFailed' in result && result.captchaFailed) {
+        toast.error(turnstile.failureMessage(statusAtSubmit))
+        setIsLoading(false)
+      } else if (result && 'code' in result && result.code === ACCOUNT_BLOCKED_LOGIN_ERROR) {
         setBlockedNotice(result.error)
         setIsLoading(false)
       } else if (result?.error) {
@@ -93,6 +102,9 @@ function LoginContent() {
       const message = error instanceof Error ? error.message : '로그인 중 오류가 발생했습니다.'
       toast.error(message)
       setIsLoading(false)
+    } finally {
+      // 토큰은 한 번만 쓸 수 있다 — 성공했는데 화면에 남는 경우(세션 확인 실패)까지 새 토큰을 받는다.
+      turnstile.reset()
     }
   }
 
@@ -172,7 +184,8 @@ function LoginContent() {
                   비밀번호를 잊으셨나요?
                 </Link>
               </div>
-              <Button variant="brand" className="w-full h-11 mt-2 text-md font-medium" type="submit" disabled={isLoading}>
+              <TurnstileField gate={turnstile} />
+              <Button variant="brand" className="w-full h-11 mt-2 text-md font-medium" type="submit" disabled={isLoading || turnstile.submitBlocked}>
                 {isLoading ? '로그인 중...' : '로그인'}
               </Button>
             </div>

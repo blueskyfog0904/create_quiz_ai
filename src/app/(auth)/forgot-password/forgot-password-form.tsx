@@ -8,17 +8,25 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
+import { TURNSTILE_RESPONSE_FIELD } from '@/lib/turnstile'
 
 export function ForgotPasswordForm({ isLoggedIn }: { isLoggedIn: boolean }) {
   const [isLoading, setIsLoading] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const turnstile = useTurnstileGate()
 
   async function handleRequest(formData: FormData) {
     setIsLoading(true)
+    // 31번: 보내는 토큰은 state 하나로(숨은 입력에 이미 쓴 토큰이 남아 있어도 덮어쓴다)
+    formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
+    const statusAtSubmit = turnstile.status
     try {
       const result = await requestPasswordReset(formData)
       if (result.success) {
         setNotice(result.message)
+      } else if ('captchaFailed' in result && result.captchaFailed) {
+        toast.error(turnstile.failureMessage(statusAtSubmit))
       } else {
         toast.error(result.error)
       }
@@ -27,6 +35,8 @@ export function ForgotPasswordForm({ isLoggedIn }: { isLoggedIn: boolean }) {
       toast.error('요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     } finally {
       setIsLoading(false)
+      // 토큰은 한 번만 쓸 수 있다 — 결과와 상관없이 새 토큰을 받는다.
+      turnstile.reset()
     }
   }
 
@@ -61,7 +71,8 @@ export function ForgotPasswordForm({ isLoggedIn }: { isLoggedIn: boolean }) {
                 <p className="text-xs text-gray-500 break-keep">
                   카카오로 가입한 계정은 비밀번호가 없습니다. 로그인 화면에서 카카오 로그인을 이용해 주세요.
                 </p>
-                <Button variant="brand" className="w-full h-11 mt-2 text-md font-medium" type="submit" disabled={isLoading}>
+                <TurnstileField gate={turnstile} />
+                <Button variant="brand" className="w-full h-11 mt-2 text-md font-medium" type="submit" disabled={isLoading || turnstile.submitBlocked}>
                   {isLoading ? '보내는 중...' : '재설정 메일 받기'}
                 </Button>
               </div>

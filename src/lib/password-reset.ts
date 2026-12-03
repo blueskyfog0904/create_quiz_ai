@@ -1,4 +1,5 @@
-import { isAdminAccountEmail } from '@/lib/admin-accounts-shared'
+import { ADMIN_ACCOUNT_EMAIL_DOMAIN, isAdminAccountEmail } from '@/lib/admin-accounts-shared'
+import { TURNSTILE_MESSAGES, isCaptchaError } from '@/lib/turnstile'
 
 // 비밀번호 재설정(W3-7)의 규칙. 화면·서버 액션·route가 함께 쓰므로 순수 함수만 둔다.
 
@@ -58,6 +59,13 @@ export function shouldSkipResetMail(profiles: readonly ResetAccountProfile[]): b
   return profiles.some((profile) => profile.provider === 'kakao' || profile.is_admin === true)
 }
 
+// 31번(계획 3-3): 메일을 보내지 않는 계정(카카오·관리자)도 같은 캡챠 토큰으로 Supabase 재설정 요청을 한 번 거치게 할 때 쓰는 주소.
+// 관리자 내부 도메인은 회원가입에서 막혀 있어(auth/actions.ts) 실제 계정이 될 수 없다 — Supabase 는 없는 사용자면 메일 없이 성공을 돌려준다.
+// 그래서 캡챠 판정·속도 제한·쿠키가 보내는 경우와 같아져, 응답으로 계정 종류가 드러나지 않는다.
+export function buildUnreachableResetEmail(): string {
+  return `reset-${crypto.randomUUID()}@${ADMIN_ACCOUNT_EMAIL_DOMAIN}`
+}
+
 export type PasswordResetBlockReason = 'admin' | 'kakao'
 
 // 복구 세션으로 들어온 계정이 관리자이거나 카카오 가입 계정이면 비밀번호 변경을 거부한다. profile은 세션의 사용자 id로 읽은 행.
@@ -76,13 +84,19 @@ export const PASSWORD_RESET_BLOCK_MESSAGES: Record<PasswordResetBlockReason, str
   kakao: PASSWORD_RESET_KAKAO_MESSAGE,
 }
 
-type AuthErrorLike = { code?: string; status?: number } | null | undefined
+type AuthErrorLike = { code?: string; status?: number; message?: string } | null | undefined
 
 // resetPasswordForEmail 결과 → 화면에 보일 것.
 // 메일 발송 한도(over_email_send_rate_limit)는 가입된 주소에서만 나므로 오류로 보이면 가입 여부가 드러난다 → 같은 안내로 답한다.
-export function resolveResetRequestOutcome(error: AuthErrorLike): { success: true; message: string } | { success: false; error: string } {
+// 캡챠 실패(31번)는 모든 계정이 같은 판정을 받으므로(buildUnreachableResetEmail) 따로 알려도 계정 종류와 무관하다.
+export function resolveResetRequestOutcome(
+  error: AuthErrorLike
+): { success: true; message: string } | { success: false; error: string; captchaFailed?: true } {
   if (!error || error.code === 'over_email_send_rate_limit') {
     return { success: true, message: PASSWORD_RESET_REQUEST_NOTICE }
+  }
+  if (isCaptchaError(error)) {
+    return { success: false, error: TURNSTILE_MESSAGES.verifyFailed, captchaFailed: true }
   }
   if (error.code === 'over_request_rate_limit' || error.status === 429) {
     return { success: false, error: PASSWORD_RESET_RATE_LIMIT_MESSAGE }

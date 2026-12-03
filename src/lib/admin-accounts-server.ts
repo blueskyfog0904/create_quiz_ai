@@ -10,15 +10,19 @@ import {
 import { ADMIN_PERMISSIONS, ADMIN_PERMISSION_KEYS, validateAdminPermissionGrants, type AdminPermissionKey } from '@/lib/admin-permissions'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
+import { TURNSTILE_MESSAGES, isCaptchaError } from '@/lib/turnstile'
 import type { Json } from '@/types/supabase'
 
 export class AdminAccountError extends Error {
   status: number
+  // 화면이 갈래를 나눌 때만 쓰는 기계용 코드(31번 캡챠 실패: 'CAPTCHA_FAILED')
+  code?: string
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.name = 'AdminAccountError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -365,10 +369,13 @@ export async function changeOwnAdminPassword({
   userId,
   currentPassword,
   newPassword,
+  captchaToken,
 }: {
   userId: string
   currentPassword: string
   newPassword: string
+  // 31번: 현재 비밀번호 확인도 로그인 호출이라 캡챠 토큰을 넘긴다(없으면 넘기지 않음 — 캡챠가 꺼져 있으면 그대로 통과)
+  captchaToken?: string
 }) {
   if (newPassword.length < ADMIN_PASSWORD_MIN_LENGTH) {
     throw new AdminAccountError(400, `비밀번호는 ${ADMIN_PASSWORD_MIN_LENGTH}자 이상이어야 합니다.`)
@@ -389,8 +396,16 @@ export async function changeOwnAdminPassword({
   const verifier = createSupabaseClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     auth: { autoRefreshToken: false, persistSession: false },
   })
-  const { error: verifyError } = await verifier.auth.signInWithPassword({ email, password: currentPassword })
+  const { error: verifyError } = await verifier.auth.signInWithPassword({
+    email,
+    password: currentPassword,
+    ...(captchaToken ? { options: { captchaToken } } : {}),
+  })
   if (verifyError) {
+    // 캡챠 실패는 비밀번호 틀림과 다른 안내(31번 — 원인을 비밀번호로 착각하지 않게)
+    if (isCaptchaError(verifyError)) {
+      throw new AdminAccountError(400, TURNSTILE_MESSAGES.verifyFailed, 'CAPTCHA_FAILED')
+    }
     throw new AdminAccountError(400, '현재 비밀번호가 맞지 않습니다.')
   }
   // 확인용으로 만든 세션만 닫는다(scope: 'local' — 다른 기기·지금 세션은 그대로).

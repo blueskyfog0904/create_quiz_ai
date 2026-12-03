@@ -5,6 +5,7 @@ import { AdminAccountError, changeOwnAdminPassword } from '@/lib/admin-accounts-
 import { recordAdminAudit } from '@/lib/admin-audit-log-server'
 import { requireAdminApiPermission } from '@/lib/admin-permissions-server'
 import { createClient } from '@/lib/supabase/server'
+import { TURNSTILE_TOKEN_MAX_LENGTH, readCaptchaToken } from '@/lib/turnstile'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +15,8 @@ const PostSchema = z.object({
     .min(ADMIN_PASSWORD_MIN_LENGTH, `비밀번호는 ${ADMIN_PASSWORD_MIN_LENGTH}자 이상이어야 합니다.`)
     // 인증 서버가 비밀번호를 72바이트까지만 쓴다(한글은 한 글자가 3바이트).
     .refine((value) => new TextEncoder().encode(value).length <= 72, '비밀번호는 72바이트(영문 72자, 한글 24자) 이하여야 합니다.'),
+  // 31번: 캡챠 토큰(선택 — 캡챠가 꺼져 있으면 없어도 된다)
+  captchaToken: z.string().max(TURNSTILE_TOKEN_MAX_LENGTH).optional(),
 })
 
 // 비밀번호를 바꾼 뒤 지금 세션만 남기고 다른 기기·브라우저의 로그인을 끊는다. 실패해도 변경은 성공으로 두고 로그만 남긴다.
@@ -49,6 +52,7 @@ export async function POST(request: NextRequest) {
       userId: guard.access.userId,
       currentPassword: parsed.data.currentPassword,
       newPassword: parsed.data.newPassword,
+      captchaToken: readCaptchaToken(parsed.data.captchaToken),
     })
     const otherSessionsSignedOut = await signOutOtherSessions()
     await recordAdminAudit({
@@ -61,7 +65,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, otherSessionsSignedOut })
   } catch (error) {
     if (error instanceof AdminAccountError) {
-      return NextResponse.json({ error: error.message }, { status: error.status })
+      return NextResponse.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status })
     }
     return NextResponse.json({ error: '비밀번호를 변경하지 못했습니다. 잠시 후 다시 시도해 주세요.' }, { status: 500 })
   }

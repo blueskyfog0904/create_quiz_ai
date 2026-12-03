@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation'
 import { Loader2, ShieldCheck } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { resolveAdminLoginEmail } from '@/lib/admin-accounts-shared'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
+import { isCaptchaError } from '@/lib/turnstile'
 
 const controlClassName =
   'min-h-11 w-full rounded-[var(--studio-radius-control)] border border-[var(--studio-control-border)] bg-[var(--studio-surface)] px-3 text-sm text-[var(--studio-ink)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]'
@@ -14,6 +16,7 @@ export function AdminLoginView() {
   const [loginId, setLoginId] = useState('')
   const [password, setPassword] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const turnstile = useTurnstileGate()
   const [error, setError] = useState<string | null>(
     searchParams.get('error') === 'forbidden' ? '관리자 계정이 아닙니다.' : null
   )
@@ -27,13 +30,18 @@ export function AdminLoginView() {
     setIsSubmitting(true)
     setError(null)
     const supabase = createClient()
+    // 31번: 캡챠 토큰(없으면 넘기지 않는다 — Supabase 캡챠가 꺼져 있으면 그대로 통과)
+    const captchaToken = turnstile.token
+    const statusAtSubmit = turnstile.status
     try {
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: resolveAdminLoginEmail(loginId),
         password,
+        ...(captchaToken ? { options: { captchaToken } } : {}),
       })
       if (signInError) {
-        setError('아이디 또는 비밀번호가 올바르지 않습니다.')
+        // 캡챠는 계정 판정보다 먼저 검사되므로 따로 알려도 계정 존재와 무관하다
+        setError(isCaptchaError(signInError) ? turnstile.failureMessage(statusAtSubmit) : '아이디 또는 비밀번호가 올바르지 않습니다.')
         return
       }
 
@@ -58,6 +66,8 @@ export function AdminLoginView() {
       setError('로그인 처리 중 오류가 발생했습니다.')
     } finally {
       setIsSubmitting(false)
+      // 토큰은 한 번만 쓸 수 있다 — 로그인은 됐지만 관리자가 아니어서 남는 경우까지 새 토큰을 받는다.
+      turnstile.reset()
     }
   }
 
@@ -105,9 +115,11 @@ export function AdminLoginView() {
             </p>
           ) : null}
 
+          <TurnstileField gate={turnstile} />
+
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || turnstile.submitBlocked}
             className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--studio-radius-control)] bg-[var(--studio-primary)] text-sm font-semibold text-white transition-colors hover:bg-[var(--studio-primary-hover)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)] disabled:opacity-60"
           >
             {isSubmitting ? (

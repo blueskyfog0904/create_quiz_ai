@@ -3,6 +3,8 @@
 import { useEffect, useState, Suspense, type ReactNode } from 'react'
 import { signup } from '../../auth/actions'
 import { ConsentChecklist, ConsentTextLine } from '@/components/auth/consent-checklist'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
+import { TURNSTILE_RESPONSE_FIELD } from '@/lib/turnstile'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -101,6 +103,8 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
   const [isKakaoProfileLoading, setIsKakaoProfileLoading] = useState(false)
   const [isEmailSignupMode, setIsEmailSignupMode] = useState(false)
   const [isSuccess, setIsSuccess] = useState(false)
+  // 31번: 위젯은 일반가입 입력 단계에서만 그린다 — 동의 화면에 머무는 동안 감시 타이머가 돌아 failed 가 되지 않게, 열릴 때 새 회차로
+  const turnstile = useTurnstileGate(isEmailSignupMode && !isSuccess)
   const [successData, setSuccessData] = useState<{ email: string, phone: string } | null>(null)
 
   // Controlled inputs
@@ -389,13 +393,19 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
     }
     const submission = buildConsentSubmission(consentItems, consentChecked)
     formData.set('consents', JSON.stringify(submission))
+    // 31번: 보내는 토큰은 state 하나로(숨은 입력에 이미 쓴 토큰이 남아 있어도 덮어쓴다)
+    formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
+    const statusAtSubmit = turnstile.status
 
     setIsLoading(true)
     try {
       const result = await signup(formData)
 
-      if (!result.success) {
-        if (result.consentCode === 'CONSENT_ITEM_CHANGED' || result.consentCode === 'CONSENT_REQUIRED_MISSING') {
+      if (!result.success && 'captchaFailed' in result && result.captchaFailed) {
+        toast.error(turnstile.failureMessage(statusAtSubmit))
+      } else if (!result.success) {
+        const consentCode = 'consentCode' in result ? result.consentCode : undefined
+        if (consentCode === 'CONSENT_ITEM_CHANGED' || consentCode === 'CONSENT_REQUIRED_MISSING') {
           // 항목이 바뀌었다: 체크를 비우고 동의 목록이 보이는 첫 화면으로 돌아가 최신 항목을 다시 보여 준다
           // (회원이 보지 못한 새 버전에 이전 체크가 붙어 기록되지 않게).
           resetConsentsAfterChange()
@@ -424,6 +434,8 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
       toast.error("알 수 없는 오류가 발생했습니다.")
     } finally {
       setIsLoading(false)
+      // 토큰은 한 번만 쓸 수 있다 — 결과와 상관없이 새 토큰을 받는다.
+      turnstile.reset()
     }
   }
 
@@ -813,7 +825,8 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
               />
             </div>
 
-            <Button variant="brand" className="w-full mt-6 h-11 text-md font-medium" type="submit" disabled={isLoading || (password !== confirmPassword)}>
+            <TurnstileField gate={turnstile} className="mt-6" />
+            <Button variant="brand" className="w-full mt-6 h-11 text-md font-medium" type="submit" disabled={isLoading || (password !== confirmPassword) || turnstile.submitBlocked}>
               {isLoading ? '가입 처리 중...' : '가입하기'}
             </Button>
           </form>

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { AdminNotice } from '@/components/admin/kit/admin-notice'
 import { ADMIN_PASSWORD_MIN_LENGTH } from '@/lib/admin-accounts-shared'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
 
 export function MyPasswordClient() {
   const [currentPassword, setCurrentPassword] = useState('')
@@ -12,6 +13,7 @@ export function MyPasswordClient() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string } | null>(null)
+  const turnstile = useTurnstileGate()
 
   const submit = async () => {
     if (newPassword.length < ADMIN_PASSWORD_MIN_LENGTH) {
@@ -24,13 +26,19 @@ export function MyPasswordClient() {
     }
     setIsSaving(true)
     setMessage(null)
+    // 31번: 현재 비밀번호 확인(서버의 로그인 호출)에 쓸 캡챠 토큰
+    const captchaToken = turnstile.token
+    const statusAtSubmit = turnstile.status
     try {
       const response = await fetch('/api/admin/my-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({ currentPassword, newPassword, ...(captchaToken ? { captchaToken } : {}) }),
       })
       const result = await response.json().catch(() => null)
+      if (result?.code === 'CAPTCHA_FAILED') {
+        throw new Error(turnstile.failureMessage(statusAtSubmit))
+      }
       if (!response.ok || !result?.success) {
         throw new Error(result?.error ?? '비밀번호를 변경하지 못했습니다.')
       }
@@ -47,6 +55,8 @@ export function MyPasswordClient() {
       setMessage({ tone: 'error', text: error instanceof Error ? error.message : '비밀번호를 변경하지 못했습니다.' })
     } finally {
       setIsSaving(false)
+      // 토큰은 한 번만 쓸 수 있다 — 변경에 성공해도 폼이 남으므로 새 토큰을 받는다.
+      turnstile.reset()
     }
   }
 
@@ -73,7 +83,8 @@ export function MyPasswordClient() {
       {message && (
         <AdminNotice kind={message.tone === 'error' ? 'error' : 'info'}>{message.text}</AdminNotice>
       )}
-      <Button type="submit" variant="brand" disabled={isSaving || !currentPassword || !newPassword || !confirmPassword}>
+      <TurnstileField gate={turnstile} />
+      <Button type="submit" variant="brand" disabled={isSaving || !currentPassword || !newPassword || !confirmPassword || turnstile.submitBlocked}>
         {isSaving ? '변경 중…' : '비밀번호 변경'}
       </Button>
     </form>

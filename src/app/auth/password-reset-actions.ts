@@ -14,6 +14,7 @@ import {
   PASSWORD_RESET_DONE_LOGIN_PATH,
   PASSWORD_RESET_REQUEST_PATH,
   PASSWORD_RESET_TEMPORARY_ERROR_MESSAGE,
+  buildUnreachableResetEmail,
   checkResetRequestEmail,
   describePasswordUpdateError,
   getPasswordResetBlockReason,
@@ -25,11 +26,12 @@ import {
   shouldSkipResetMail,
   validateNewPassword,
 } from '@/lib/password-reset'
+import { TURNSTILE_RESPONSE_FIELD, readCaptchaToken } from '@/lib/turnstile'
 
 // 재설정 요청용 Supabase 클라이언트(쿠키 처리는 lib/supabase/server.ts와 같다).
-// sendMail이 false면 Supabase로 나가는 요청만 막는다: 메일을 보내지 않는 계정(카카오·관리자)에서도
-// 보내는 경우와 같은 코드 경로로 PKCE code verifier 쿠키가 남아, 응답의 쿠키로 계정 종류가 드러나지 않는다.
-async function createResetRequestClient(sendMail: boolean) {
+// 메일을 보내지 않는 계정(카카오·관리자)도 같은 클라이언트로 진짜 요청을 하나 보낸다(주소만 buildUnreachableResetEmail) —
+// 같은 코드 경로로 PKCE code verifier 쿠키가 남고, 캡챠 판정(31번)·속도 제한도 같아져 응답으로 계정 종류가 드러나지 않는다.
+async function createResetRequestClient() {
   const cookieStore = await cookies()
 
   return createServerClient(
@@ -46,9 +48,6 @@ async function createResetRequestClient(sendMail: boolean) {
           )
         },
       },
-      ...(sendMail
-        ? {}
-        : { global: { fetch: async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }) } }),
     }
   )
 }
@@ -81,15 +80,15 @@ export async function requestPasswordReset(formData: FormData) {
     fallbackOrigin: headerStore.get('origin') ?? (host ? `http://${host}` : ''),
   })
 
-  if (!sendMail) {
-    // Supabase를 다녀오지 않아 응답이 눈에 띄게 빨라지지 않도록 조금 기다린다(시간 차이를 없애지는 못한다).
-    await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 400))
-  }
+  // 보내지 않는 계정은 존재할 수 없는 주소로 같은 호출을 지난다(메일 없음, 캡챠·속도 제한 판정은 같음 — 계획 31번 3-3).
+  const target = sendMail ? email : buildUnreachableResetEmail()
+  const captchaToken = readCaptchaToken(formData.get(TURNSTILE_RESPONSE_FIELD))
 
-  const supabase = await createResetRequestClient(sendMail)
+  const supabase = await createResetRequestClient()
   // redirectTo는 기본 메일 템플릿({{ .ConfirmationURL }})일 때만 쓰인다. 바꾼 템플릿은 {{ .SiteURL }}로 바로 온다.
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+  const { error } = await supabase.auth.resetPasswordForEmail(target, {
     redirectTo: `${origin}${PASSWORD_RESET_CONFIRM_PATH}`,
+    ...(captchaToken ? { captchaToken } : {}),
   })
   if (error) {
     console.error('[Password Reset] request failed:', error.code ?? error.status)

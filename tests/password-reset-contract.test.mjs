@@ -72,7 +72,9 @@ test('요청 결과: 가입 여부가 드러나지 않게 같은 안내, 요청 
 test('요청 액션은 서버에서 resetPasswordForEmail을 부르고 확인 route를 돌아올 곳으로 준다', () => {
   assert.match(actions, /^'use server'/)
   assert.match(actions, /checkResetRequestEmail\(email\)/)
-  assert.match(actions, /supabase\.auth\.resetPasswordForEmail\(email, \{\s+redirectTo: `\$\{origin\}\$\{PASSWORD_RESET_CONFIRM_PATH\}`/)
+  // 31번: 보내지 않는 계정은 존재할 수 없는 주소(target)로 같은 호출을 지난다 — 캡챠 토큰은 redirectTo 다음에
+  assert.match(actions, /const target = sendMail \? email : buildUnreachableResetEmail\(\)/)
+  assert.match(actions, /supabase\.auth\.resetPasswordForEmail\(target, \{\s+redirectTo: `\$\{origin\}\$\{PASSWORD_RESET_CONFIRM_PATH\}`,\s+\.\.\.\(captchaToken \? \{ captchaToken \} : \{\}\),/)
   assert.equal(actions.match(/resetPasswordForEmail\(/g).length, 1, '보내는 경우와 건너뛰는 경우가 같은 호출을 지난다')
   assert.match(actions, /return resolveResetRequestOutcome\(error\)/)
   assert.match(actions, /envSiteUrl: process\.env\.NEXT_PUBLIC_SITE_URL/)
@@ -516,7 +518,7 @@ test('새 비밀번호 저장 실행: 정상이면 updateUser → 표시 삭제 
 })
 
 // 요청 액션을 진짜 @supabase/ssr로 실행한다. 밖으로 나가는 요청은 전역 fetch를 바꿔 잡는다(실제 전송 없음).
-async function runResetRequest(email, emailProfiles) {
+async function runResetRequest(email, emailProfiles, { token, response } = {}) {
   const saved = {
     fetch: globalThis.fetch,
     url: process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -526,6 +528,7 @@ async function runResetRequest(email, emailProfiles) {
   const sent = []
   globalThis.fetch = async (input, init) => {
     sent.push({ url: String(input instanceof Request ? input.url : input), body: init?.body ? JSON.parse(init.body) : null })
+    if (response) return new Response(JSON.stringify(response.body), { status: response.status, headers: { 'content-type': 'application/json' } })
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
   }
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://project.supabase.co'
@@ -535,6 +538,7 @@ async function runResetRequest(email, emailProfiles) {
     const { actions: loaded, setCookies } = loadActions({ emailProfiles })
     const formData = new FormData()
     formData.set('email', email)
+    if (token) formData.set('cf-turnstile-response', token)
     const result = await loaded.requestPasswordReset(formData)
     return { result, sent, setCookies }
   } finally {
@@ -546,7 +550,7 @@ async function runResetRequest(email, emailProfiles) {
   }
 }
 
-test('요청 액션 실행: 보내는 경우와 건너뛰는 경우의 응답·쿠키 모양이 같고, 건너뛸 때는 Supabase로 아무것도 보내지 않는다', async () => {
+test('요청 액션 실행: 보내는 경우와 건너뛰는 경우의 응답·쿠키 모양이 같고, 건너뛸 때는 원래 주소 대신 존재할 수 없는 주소로만 보낸다', async () => {
   const normal = await runResetRequest(' User@Example.com ', [{ provider: 'email', is_admin: false }])
   const unknown = await runResetRequest('nobody@example.com', [])
   const kakao = await runResetRequest('kakao@example.com', [{ provider: 'kakao', is_admin: false }])
@@ -568,9 +572,44 @@ test('요청 액션 실행: 보내는 경우와 건너뛰는 경우의 응답·�
     assert.equal(url.searchParams.get('redirect_to'), 'https://www.example.com/auth/confirm')
     assert.equal(run.sent[0].body.email, email)
   }
-  // 건너뛰는 경우: 밖으로 나간 요청이 없다
-  assert.deepEqual(kakao.sent, [])
-  assert.deepEqual(admin.sent, [])
+  // 건너뛰는 경우(31번): 같은 recover 요청 1건이 나가되 주소는 관리자 내부 도메인의 무작위 주소 — 원래 주소는 Supabase 에 가지 않는다
+  for (const [run, original] of [[kakao, 'kakao@example.com'], [admin, 'owner@example.com']]) {
+    assert.equal(run.sent.length, 1)
+    assert.equal(new URL(run.sent[0].url).pathname, '/auth/v1/recover')
+    assert.match(run.sent[0].body.email, new RegExp(`^reset-[0-9a-f-]{36}@${adminShared.ADMIN_ACCOUNT_EMAIL_DOMAIN.replace(/\./g, '\\.')}$`))
+    assert.doesNotMatch(JSON.stringify(run.sent), new RegExp(original))
+  }
+  // 토큰이 없으면 캡챠 값을 싣지 않는다(캡챠가 꺼져 있으면 그대로 통과)
+  for (const run of [normal, unknown, kakao, admin]) {
+    assert.equal(run.sent[0].body.gotrue_meta_security?.captcha_token, undefined)
+  }
+})
+
+test('요청 액션 실행(31번): 토큰은 네 경우 모두 같은 자리로 실리고, 캡챠 실패면 네 경우 응답이 같다(계정 종류가 드러나지 않음)', async () => {
+  const cases = [
+    ['user@example.com', [{ provider: 'email', is_admin: false }]],
+    ['nobody@example.com', []],
+    ['kakao@example.com', [{ provider: 'kakao', is_admin: false }]],
+    ['owner@example.com', [{ provider: 'email', is_admin: true }]],
+  ]
+  const withToken = []
+  for (const [email, profiles] of cases) withToken.push(await runResetRequest(email, profiles, { token: 'token-abc' }))
+  for (const run of withToken) {
+    assert.equal(run.sent.length, 1)
+    assert.deepEqual(run.sent[0].body.gotrue_meta_security, { captcha_token: 'token-abc' })
+    assert.deepEqual(run.result, { success: true, message: reset.PASSWORD_RESET_REQUEST_NOTICE })
+  }
+
+  // 캡챠 켜짐 + 토큰 없음: Supabase 가 400 captcha_failed 를 돌려주는 경우
+  const captchaFailed = { status: 400, body: { error_code: 'captcha_failed', msg: 'captcha protection: request disallowed (no captcha_token found)' } }
+  const failed = []
+  for (const [email, profiles] of cases) failed.push(await runResetRequest(email, profiles, { response: captchaFailed }))
+  for (const run of failed) {
+    assert.deepEqual(run.result, failed[0].result)
+    assert.deepEqual(run.setCookies.map(({ name }) => name), failed[0].setCookies.map(({ name }) => name))
+  }
+  assert.equal(failed[0].result.success, false)
+  assert.equal(failed[0].result.captchaFailed, true)
 })
 
 test('요청 액션 실행: 형식이 틀리거나 관리자 내부 도메인이면 쿠키도 요청도 없이 거절한다', async () => {

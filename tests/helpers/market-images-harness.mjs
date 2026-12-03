@@ -18,6 +18,10 @@ const PURE_MODULES = {
   // 29번 1회 충전 한도: 상수(의존 없음)와 그 표시 글(약관 기본 글·관리자 환불 route 가 불러온다)
   '@/lib/payment-constants': () => load('src/lib/payment-constants.ts'),
   '@/lib/point-charge-policy': () => load('src/lib/point-charge-policy.ts'),
+  // 31번 캡챠(Turnstile) 규칙: 토큰 읽기·캡챠 실패 판정·위젯 상태(의존 없음)
+  '@/lib/turnstile': () => load('src/lib/turnstile.ts'),
+  // 'server-only' 는 Next 가 자체로 처리하는 표지 모듈이다(package.json 에 없음) — 시험에서는 빈 모듈로 둔다.
+  'server-only': () => ({}),
 }
 
 export function load(path, mocks = {}, errors = []) {

@@ -7,6 +7,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { createClient } from '@/lib/supabase/client'
+import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
+import { isCaptchaError } from '@/lib/turnstile'
 
 interface ProfileViewProps {
   email: string
@@ -62,6 +64,9 @@ export function ProfileView({ email, displayName, phone: initialPhone, createdAt
   // 비밀번호 변경 (2단계: 기존 비밀번호 검증 → 새 비밀번호 설정)
   const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [isCurrentPasswordVerified, setIsCurrentPasswordVerified] = useState(false)
+  // 31번: 캡챠는 '기존 비밀번호 확인'(로그인 호출) 단계에서만 — 그 단계가 열려 있을 때만 위젯을 그린다
+  const isVerifyStepOpen = isChangingPassword && !isCurrentPasswordVerified
+  const turnstile = useTurnstileGate(isVerifyStepOpen)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -124,6 +129,8 @@ export function ProfileView({ email, displayName, phone: initialPhone, createdAt
 
     setIsSubmitting(true)
     const supabase = createClient()
+    const captchaToken = turnstile.token
+    const statusAtSubmit = turnstile.status
 
     try {
       if (!email) {
@@ -133,10 +140,12 @@ export function ProfileView({ email, displayName, phone: initialPhone, createdAt
       const { error: currentPasswordError } = await supabase.auth.signInWithPassword({
         email,
         password: currentPassword,
+        ...(captchaToken ? { options: { captchaToken } } : {}),
       })
 
       if (currentPasswordError) {
-        throw new Error('기존 비밀번호가 올바르지 않습니다.')
+        // 캡챠 실패는 비밀번호 틀림과 다른 문구(31번)
+        throw new Error(isCaptchaError(currentPasswordError) ? turnstile.failureMessage(statusAtSubmit) : '기존 비밀번호가 올바르지 않습니다.')
       }
 
       setIsCurrentPasswordVerified(true)
@@ -147,6 +156,8 @@ export function ProfileView({ email, displayName, phone: initialPhone, createdAt
       toast.error(message)
     } finally {
       setIsSubmitting(false)
+      // 토큰은 한 번만 쓸 수 있다 — 틀린 뒤 다시 누를 때 새 토큰으로
+      turnstile.reset()
     }
   }
 
@@ -332,13 +343,15 @@ export function ProfileView({ email, displayName, phone: initialPhone, createdAt
                       />
                     </div>
 
+                    <TurnstileField gate={turnstile} />
+
                     <div className="flex gap-2">
                       <Button
                         type="button"
                         variant="brand"
                         className="min-h-11"
                         onClick={handleVerifyCurrentPassword}
-                        disabled={isSubmitting}
+                        disabled={isSubmitting || turnstile.submitBlocked}
                       >
                         {isSubmitting ? '확인 중…' : '기존 비밀번호 확인'}
                       </Button>
