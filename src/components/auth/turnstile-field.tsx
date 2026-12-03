@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useReducer, useRef, type Dispatch } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState, type Dispatch } from 'react'
 import { Turnstile } from '@marsidev/react-turnstile'
 import { cn } from '@/lib/utils'
 import {
@@ -79,14 +79,31 @@ export function useTurnstileGate(active = true): TurnstileGate {
 // 폼 안에 두면 숨은 입력(cf-turnstile-response)도 생기지만, 보내는 값은 handler 가 state 토큰으로 덮어쓴다.
 export function TurnstileField({ gate, className }: { gate: TurnstileGate; className?: string }) {
   if (!gate.enabled) return null
+  return <TurnstileWidget gate={gate} className={className} />
+}
+
+// Cloudflare 의 한 줄 모양(flexible)은 칸 폭에 꽉 차지만 최소 폭이 300px 이다.
+// 칸이 그보다 좁은 화면(휴대폰 320px 의 카드 안 약 230~240px)에서만 작은 상자(compact)로 — 넘치지 않게.
+const TURNSTILE_FLEXIBLE_MIN_WIDTH = 300
+type TurnstileWidgetSize = 'flexible' | 'compact'
+
+function TurnstileWidget({ gate, className }: { gate: TurnstileGate; className?: string }) {
   const { dispatch } = gate
+  // 칸이 처음 그려질 때 한 번 폭을 재서 고른다(창 크기를 바꿀 때마다 다시 그리면 토큰을 새로 받아야 해서 한 번만).
+  const [size, setSize] = useState<TurnstileWidgetSize | null>(null)
+  const measureContainer = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return
+    const width = element.clientWidth
+    setSize((current) => current ?? (width >= TURNSTILE_FLEXIBLE_MIN_WIDTH ? 'flexible' : 'compact'))
+  }, [])
 
   return (
-    <div className={cn('grid gap-1.5', className)}>
-      <Turnstile
+    <div ref={measureContainer} className={cn('grid w-full gap-1.5', className)}>
+      {size && <Turnstile
         key={gate.attempt}
         siteKey={TURNSTILE_SITE_KEY}
-        options={{ appearance: 'interaction-only', size: 'compact', language: 'ko' }}
+        className="w-full"
+        options={{ appearance: 'interaction-only', size, language: 'ko' }}
         scriptOptions={{ onError: () => dispatch({ type: 'script-error' }) }}
         onSuccess={(token) => dispatch({ type: 'success', token })}
         onExpire={() => dispatch({ type: 'expire' })}
@@ -94,7 +111,7 @@ export function TurnstileField({ gate, className }: { gate: TurnstileGate; class
         onError={() => dispatch({ type: 'error' })}
         onUnsupported={() => dispatch({ type: 'unsupported' })}
         onBeforeInteractive={() => dispatch({ type: 'before-interactive' })}
-      />
+      />}
       {gate.status === 'pending' && (
         <p role="status" className="text-xs text-gray-500">{TURNSTILE_MESSAGES.checking}</p>
       )}
