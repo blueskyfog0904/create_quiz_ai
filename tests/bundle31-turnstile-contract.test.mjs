@@ -309,6 +309,12 @@ test('⑭ 각 화면 처리 함수의 finally 에서 reset, 버튼은 pending �
     assert.match(source, /turnstile\.submitBlocked/, path)
     assert.match(source, /<TurnstileField gate=\{turnstile\}/, path)
   }
+  // form action 화면(A1~A3)은 처리 중 두 번째 제출을 무시한다(같은 토큰 두 번 — 운영 기록 2026-12-03 15:27)
+  for (const path of screens.slice(0, 3)) {
+    const source = read(path)
+    assert.match(source, /if \(submittingRef\.current\) return\s+submittingRef\.current = true/, path)
+    assert.match(source, /finally \{\s+submittingRef\.current = false/, path)
+  }
   // 헤드리스 확인 스크립트가 버튼 이름 '로그인'으로 찾는다 — 확인 중에도 글자를 바꾸지 않는다
   assert.match(read('src/app/(auth)/login/page.tsx'), /\{isLoading \? '로그인 중\.\.\.' : '로그인'\}/)
 })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, Suspense, type ReactNode } from 'react'
+import { useEffect, useRef, useState, Suspense, type ReactNode } from 'react'
 import { signup } from '../../auth/actions'
 import { ConsentChecklist, ConsentTextLine } from '@/components/auth/consent-checklist'
 import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
@@ -105,6 +105,8 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
   const [isSuccess, setIsSuccess] = useState(false)
   // 31번: 위젯은 일반가입 입력 단계에서만 그린다 — 동의 화면에 머무는 동안 감시 타이머가 돌아 failed 가 되지 않게, 열릴 때 새 회차로
   const turnstile = useTurnstileGate(isEmailSignupMode && !isSuccess)
+  // 31번: 처리 중 두 번째 제출은 무시(같은 토큰이 두 번 나가 성공 뒤 '보안 확인 실패'가 함께 뜨던 일 — 운영 기록 2026-12-03 15:27)
+  const submittingRef = useRef(false)
   const [successData, setSuccessData] = useState<{ email: string, phone: string } | null>(null)
 
   // Controlled inputs
@@ -397,6 +399,8 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
     formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
     const statusAtSubmit = turnstile.status
 
+    if (submittingRef.current) return
+    submittingRef.current = true
     setIsLoading(true)
     try {
       const result = await signup(formData)
@@ -433,6 +437,7 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
       console.error(e)
       toast.error("알 수 없는 오류가 발생했습니다.")
     } finally {
+      submittingRef.current = false
       setIsLoading(false)
       // 토큰은 한 번만 쓸 수 있다 — 결과와 상관없이 새 토큰을 받는다.
       turnstile.reset()

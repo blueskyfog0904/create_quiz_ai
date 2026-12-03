@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, Suspense } from 'react'
+import { useEffect, useRef, useState, Suspense } from 'react'
 import { getAccountBlockedNotice, login } from '../../auth/actions'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -45,6 +45,9 @@ function LoginContent() {
   const [isLoading, setIsLoading] = useState(false)
   const searchParams = useSearchParams()
   const turnstile = useTurnstileGate()
+  // 31번: 처리 중 두 번째 제출은 무시한다(form action 안의 상태 변경은 끝날 때까지 화면에 늦게 반영될 수 있어,
+  // 빠르게 두 번 누르면 같은 토큰이 두 번 나가 두 번째가 '보안 확인 실패'가 된다 — 운영 기록 2026-12-03 15:27).
+  const submittingRef = useRef(false)
 
   const next = normalizeAuthNextPath(searchParams.get('next'))
   const errorCode = searchParams.get('error')
@@ -67,6 +70,8 @@ function LoginContent() {
   const callbackPath = new URLSearchParams({ next }).toString()
 
   async function handleEmailLogin(formData: FormData) {
+    if (submittingRef.current) return
+    submittingRef.current = true
     setIsLoading(true)
     // 31번: 보내는 토큰은 state 하나로(숨은 입력에 이미 쓴 토큰이 남아 있어도 덮어쓴다)
     formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
@@ -103,6 +108,7 @@ function LoginContent() {
       toast.error(message)
       setIsLoading(false)
     } finally {
+      submittingRef.current = false
       // 토큰은 한 번만 쓸 수 있다 — 성공했는데 화면에 남는 경우(세션 확인 실패)까지 새 토큰을 받는다.
       turnstile.reset()
     }

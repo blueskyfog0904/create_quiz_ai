@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { requestPasswordReset } from '../../auth/password-reset-actions'
@@ -15,8 +15,12 @@ export function ForgotPasswordForm({ isLoggedIn }: { isLoggedIn: boolean }) {
   const [isLoading, setIsLoading] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const turnstile = useTurnstileGate()
+  // 31번: 처리 중 두 번째 제출은 무시(같은 토큰이 두 번 나가지 않게)
+  const submittingRef = useRef(false)
 
   async function handleRequest(formData: FormData) {
+    if (submittingRef.current) return
+    submittingRef.current = true
     setIsLoading(true)
     // 31번: 보내는 토큰은 state 하나로(숨은 입력에 이미 쓴 토큰이 남아 있어도 덮어쓴다)
     formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
@@ -34,6 +38,7 @@ export function ForgotPasswordForm({ isLoggedIn }: { isLoggedIn: boolean }) {
       console.error('Password reset request error:', error)
       toast.error('요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     } finally {
+      submittingRef.current = false
       setIsLoading(false)
       // 토큰은 한 번만 쓸 수 있다 — 결과와 상관없이 새 토큰을 받는다.
       turnstile.reset()
