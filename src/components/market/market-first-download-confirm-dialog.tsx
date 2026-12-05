@@ -69,9 +69,15 @@ export function MarketFirstDownloadConfirmDialog({ target, texts, onClose, onDow
           <Button asChild variant="brand">
             <a
               href={target?.href}
-              onClick={() => {
+              onClick={(event) => {
+                // 창을 닫으면(onClose → target 비움) 이 링크의 href 가 사라지고, React 가 브라우저의 링크 이동보다 먼저 다시 그려
+                // 이동이 취소된다(2026-12-05 운영: 처음 받는 자료의 [받기]가 아무 반응 없음 — 다운로드 요청이 서버에 오지 않음).
+                // 그래서 주소를 먼저 잡아 두고 기본 이동을 막은 뒤 직접 이동한다.
+                const href = target?.href
+                event.preventDefault()
                 onDownload()
                 onClose()
+                if (href) window.location.assign(href)
               }}
             >
               받기

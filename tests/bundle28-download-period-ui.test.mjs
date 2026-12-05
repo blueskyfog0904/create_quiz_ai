@@ -200,6 +200,8 @@ test('처음 받기 확인 창: 기간이 있는 주문을 처음 받을 때만 
   // 날짜는 그 주문에 고정된 받은 뒤 일수로 계산한다(설정의 지금 값이 아니다)
   assert.match(confirm, /deadline: marketFirstDownloadDeadline\(file\.downloadAfterDays as number\)\.toISOString\(\)/)
   assert.match(confirm, /<a\s+href=\{target\?\.href\}/)
+  // 2026-12-05 운영 고장: 창을 먼저 닫으면 href 가 사라져 링크 이동이 취소됐다 — 주소를 먼저 잡고 기본 이동을 막은 뒤 직접 이동한다.
+  assert.match(confirm, /const href = target\?\.href\s+event\.preventDefault\(\)\s+onDownload\(\)\s+onClose\(\)\s+if \(href\) window\.location\.assign\(href\)/)
   assert.match(confirm, /\{texts\?\.firstDownloadConfirmNotice \? \(/)
   assert.match(confirm, /texts\?\.firstDownloadDeadlineNotice\s*\? fillMarketDownloadDate\(texts\.firstDownloadDeadlineNotice, formatMarketDownloadLastDay\(target\.deadline\)\)\s*: `\$\{MARKET_DOWNLOAD_PERIOD_LABELS\.rowName\} \$\{formatMarketRefundLastDay\(target\.deadline\)\}`/)
   // 받은 뒤 화면을 다시 읽어 같은 주문을 다시 묻지 않는다
