@@ -460,3 +460,37 @@ test('내 비밀번호 변경: 관리자 본인만, 현재 비밀번호 확인 �
   // 확인용 세션만 닫는다(지금 세션·다른 기기는 그대로).
   assert.match(read('src/lib/admin-accounts-server.ts'), /verifier\.auth\.signOut\(\{ scope: 'local' \}\)/)
 })
+
+// 2026-12-05 대표 요청: 대표가 일반 관리자를 대표로 지정한다(grant_admin_owner). 해제 함수와 같은 확인 규칙.
+test('대표로 지정: DB 함수는 행위자=대표·대상=일반 관리자·본인 아님을 확인하고, 권한 행을 지운 뒤 같은 거래에서 기록한다', () => {
+  const source = read('supabase/migrations/20261231100000_admin_owner_grant.sql')
+  const body = source.match(/CREATE FUNCTION public\.grant_admin_owner\([\s\S]*?\$fn_grant_admin_owner\$;/)?.[0] ?? ''
+  assert.ok(body, '함수 정의')
+  assert.match(body, /IF p_actor_id = p_user_id THEN\s+RAISE EXCEPTION 'ADMIN_PERMISSION_SELF_NOT_ALLOWED'/)
+  const actorCheck = body.search(/WHERE p\.id = p_actor_id AND p\.is_admin IS TRUE AND p\.admin_role = 'owner'\s+FOR SHARE/)
+  const lockGrants = body.indexOf('FROM public.admin_permission_grants g WHERE g.user_id = p_user_id FOR UPDATE')
+  const lockProfile = body.search(/FROM public\.profiles p\s+WHERE p\.id = p_user_id\s+FOR UPDATE/)
+  assert.ok(actorCheck > 0 && actorCheck < lockGrants && lockGrants < lockProfile)
+  assert.match(body, /IF NOT FOUND OR v_is_admin IS NOT TRUE OR v_role IS DISTINCT FROM 'staff' THEN\s+RAISE EXCEPTION 'ADMIN_PERMISSION_TARGET_NOT_STAFF'/)
+  assert.ok(body.indexOf('INTO v_before') < body.indexOf('DELETE FROM public.admin_permission_grants g WHERE g.user_id = p_user_id'))
+  assert.match(body, /SET admin_role = 'owner'\s+WHERE p\.id = p_user_id/)
+  assert.ok(body.indexOf("'admin_account_grant_owner'") > body.indexOf("SET admin_role = 'owner'"))
+  assert.match(source, /REVOKE ALL ON FUNCTION public\.grant_admin_owner\(uuid, uuid\) FROM PUBLIC, anon, authenticated, service_role;/)
+  assert.match(source, /GRANT EXECUTE ON FUNCTION public\.grant_admin_owner\(uuid, uuid\) TO service_role;/)
+  // 대표를 내리는 길은 만들지 않는다
+  assert.doesNotMatch(source, /admin_role = 'staff'|admin_role = NULL/)
+})
+
+test('대표로 지정: API 는 대표만, 화면은 일반 관리자 줄에만 버튼을 두고 먼저 묻는다', () => {
+  const route = read('src/app/api/admin/admin-accounts/[userId]/owner/route.ts')
+  assert.match(route, /requireAdminApiPermission\('owner'\)/)
+  assert.match(route, /grantAdminOwner\(\{ actorId: guard\.access\.userId, userId \}\)/)
+  const server = read('src/lib/admin-accounts-server.ts')
+  assert.match(server, /export async function grantAdminOwner[\s\S]*?requireStaffTarget\(admin, userId, actorId\)[\s\S]*?rpc\('grant_admin_owner'/)
+  const client = read('src/app/(admin)/admin/admin-accounts/admin-accounts-client.tsx')
+  const staffBlock = client.slice(client.indexOf("account.role === 'staff' && !isSelf"), client.indexOf(') : null}', client.indexOf("account.role === 'staff' && !isSelf")))
+  assert.ok(staffBlock.includes('grantOwner(account)'), '일반 관리자·본인 아님 줄에만')
+  const grant = client.slice(client.indexOf('const grantOwner'), client.indexOf('const openPasswordDialog'))
+  assert.ok(grant.indexOf('await ask(') < grant.indexOf('fetch('), '확인 전에는 요청하지 않는다')
+  assert.match(grant, /\/owner`, \{ method: 'POST' \}/)
+})

@@ -200,6 +200,7 @@ const ROUTE_REQUIREMENTS = {
   'admin-accounts/route.ts': all(OWNER, 'GET', 'POST'),
   'admin-accounts/[userId]/route.ts': all(OWNER, 'PATCH', 'DELETE'),
   'admin-accounts/[userId]/permissions/route.ts': all(OWNER, 'PUT'),
+  'admin-accounts/[userId]/owner/route.ts': all(OWNER, 'POST'),
   'admin-accounts/[userId]/revoke/route.ts': all(OWNER, 'POST'),
   'audit-log/route.ts': all(OWNER, 'GET'),
   // 13번 8-3: 개인정보 열람 기록 조회(대표 전용)

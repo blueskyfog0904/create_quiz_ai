@@ -41,6 +41,7 @@ export const ADMIN_AUDIT_ACTIONS = {
   admin_own_password_change: '내 비밀번호 변경',
   admin_permissions_replace: '관리자 권한 부여·회수',
   admin_account_revoke: '관리자 권한 해제',
+  admin_account_grant_owner: '대표로 지정',
   // 10번 묶음(회원 탈퇴·익명화): 모두 DB 함수가 같은 트랜잭션에서 남긴다.
   member_withdraw: '회원 탈퇴 처리(익명화, 대표)',
   member_withdraw_request: '회원 탈퇴 요청 기록(이메일·전화)',

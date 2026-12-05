@@ -196,6 +196,34 @@ export default function AdminAccountsClient() {
     }
   }
 
+  // 일반 관리자를 대표로 지정(2026-12-05 대표 요청). 대표는 모든 권한을 가지며, 화면에서 다시 일반 관리자로 내리는 길은 없다.
+  const grantOwner = async (account: AdminAccountRow) => {
+    const confirmed = await ask({
+      title: `'${account.loginId}' 계정을 대표로 지정할까요?`,
+      description: '대표는 모든 권한(관리자 계정 관리·권한 주기·작업 기록 포함)을 가집니다. 화면에서 다시 일반 관리자로 내릴 수 없습니다.',
+      confirmLabel: '대표로 지정',
+      danger: true,
+    })
+    if (!confirmed) {
+      return
+    }
+    setActionError(null)
+    setSavingId(account.userId)
+    try {
+      const response = await fetch(`/api/admin/admin-accounts/${account.userId}/owner`, { method: 'POST' })
+      const result = await response.json().catch(() => null)
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error ?? '대표로 지정하지 못했습니다.')
+      }
+      toast.success(`'${account.loginId}' 계정을 대표로 지정했습니다.`)
+      await loadAccounts()
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '대표로 지정하지 못했습니다.')
+    } finally {
+      setSavingId(null)
+    }
+  }
+
   const openPasswordDialog = (account: AdminAccountRow) => {
     setPasswordTarget(account)
     setResetPasswordValue('')
@@ -287,6 +315,15 @@ export default function AdminAccountsClient() {
                   type="button"
                   size="sm"
                   variant="adminTable"
+                  disabled={savingId === account.userId}
+                  onClick={() => void grantOwner(account)}
+                >
+                  대표로 지정
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="adminTable"
                   className={TABLE_DANGER_BUTTON_CLASS}
                   disabled={savingId === account.userId}
                   onClick={() => void revokeAccount(account)}
@@ -348,7 +385,7 @@ export default function AdminAccountsClient() {
       </section>
 
       <p className="text-sm text-[var(--studio-muted)]">
-        대표 관리자는 모든 권한을 가지며 권한 편집 대상이 아닙니다. 일반 관리자의 권한을 바꾸면 그 계정의 다음 요청부터 반영됩니다.
+        대표 관리자는 모든 권한을 가지며 권한 편집 대상이 아닙니다. 일반 관리자의 권한을 바꾸면 그 계정의 다음 요청부터 반영됩니다. [대표로 지정]을 누르면 그 계정도 대표가 됩니다.
       </p>
 
       {loadError && accounts.length > 0 ? (

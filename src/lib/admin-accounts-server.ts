@@ -339,6 +339,18 @@ export async function revokeAdminAccount({ actorId, userId }: { actorId: string;
   }
 }
 
+// 일반 관리자를 대표로 지정한다(2026-12-05 대표 요청). 받아 둔 권한 행은 지우고(대표는 모든 권한) 작업 기록을 남긴다.
+// 실제 변경은 DB 함수 grant_admin_owner(마이그레이션 20261231100000)가 한 트랜잭션으로 한다. 대표를 내리는 길은 없다.
+export async function grantAdminOwner({ actorId, userId }: { actorId: string; userId: string }) {
+  const admin = createAdminClient()
+  await requireStaffTarget(admin, userId, actorId)
+
+  const { error } = await admin.rpc('grant_admin_owner', { p_actor_id: actorId, p_user_id: userId })
+  if (error) {
+    throw toPermissionFunctionError(error, '대표로 지정하지 못했습니다. 잠시 후 다시 시도해 주세요.')
+  }
+}
+
 // 권한 부여 화면의 "묶음" 버튼 구성(system_settings 'admin_permission_presets'). 체크만 채우는 데이터라
 // 코드 목록에 없는 권한 이름은 뺀다. 설정이 없거나 읽지 못하면 빈 목록(버튼을 그리지 않는다).
 export async function readAdminPermissionPresets(): Promise<Array<{ name: string; permissions: AdminPermissionKey[] }>> {

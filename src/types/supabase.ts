@@ -6137,6 +6137,10 @@ export type Database = {
           problem_type_id: string
         }[]
       }
+      grant_admin_owner: {
+        Args: { p_actor_id: string; p_user_id: string }
+        Returns: Json
+      }
       grant_admin_credits: {
         Args: {
           p_actor_id: string

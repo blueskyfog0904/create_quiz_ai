@@ -478,6 +478,8 @@ test('/admin/admin-accounts: 부르는 API·가드·주소 키는 옮기기 전(
   assert.deepEqual(items.fetch, [
     "fetch('/api/admin/admin-accounts')",
     "fetch('/api/admin/admin-accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login_id: loginId, password: newPassword }), })",
+    // 2026-12-05 대표 요청으로 더함: 대표로 지정
+    "fetch(`/api/admin/admin-accounts/${account.userId}/owner`, { method: 'POST' })",
     "fetch(`/api/admin/admin-accounts/${account.userId}/permissions`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ grants }), })",
     "fetch(`/api/admin/admin-accounts/${account.userId}/revoke`, { method: 'POST' })",
     "fetch(`/api/admin/admin-accounts/${account.userId}`, { method: 'DELETE', })",
@@ -552,14 +554,16 @@ test('/admin/admin-accounts: 같은 열·버튼·막힘 조건, 주황 버튼 �
     'onClick={() => openPasswordDialog(account)}',
     'onClick={() => setEditingAccount(account)}',
     'onClick={() => void revokeAccount(account)}',
+    'onClick={() => void grantOwner(account)}',
     'onClick={() => void deleteAccount(account)}',
     "{savingId === passwordTarget?.userId ? '변경 중…' : '비밀번호 재설정'}",
     'onOpenChange={(open) => { if (!open && savingId !== passwordTarget?.userId) closePasswordDialog() }}',
   ]) {
     assert.ok(client.includes(fragment), fragment)
   }
-  assert.equal(client.match(/disabled=\{savingId === account\.userId\}/g)?.length, 3)
-  assert.equal(client.match(/variant="adminTable"/g)?.length, 4)
+  // 2026-12-05: [대표로 지정] 버튼 하나를 더해 3 → 4, 4 → 5
+  assert.equal(client.match(/disabled=\{savingId === account\.userId\}/g)?.length, 4)
+  assert.equal(client.match(/variant="adminTable"/g)?.length, 5)
   assert.doesNotMatch(client, /adminAction/)
   // 날짜 표기는 지금 모양(YYYY.MM.DD) 그대로
   assert.ok(client.includes('return `${year}.${month}.${day}`'))

@@ -40,7 +40,10 @@ const PRODUCT_DISPLAY_MIGRATION = read('supabase/migrations/20261221100000_bundl
 const DOWNLOAD_PERIOD_MIGRATION = read('supabase/migrations/20261228100000_market_download_period.sql')
 // 30번 묶음(쿠폰): 만들기·번호·가져가기·배포 취소·다시 보기·담당 변경·중지·회수·상한·문구 기록은 DB 함수가 같은 거래에서 남긴다.
 const COUPON_MIGRATION = read('supabase/migrations/20261230101000_coupon_core.sql')
+// 대표로 지정(2026-12-05): grant_admin_owner 가 같은 거래에서 남긴다.
+const OWNER_GRANT_MIGRATION = read('supabase/migrations/20261231100000_admin_owner_grant.sql')
 const DB_FUNCTION_ACTIONS = [
+  [OWNER_GRANT_MIGRATION, 'admin_account_grant_owner'],
   [PERMISSION_MIGRATION, 'admin_permissions_replace'],
   [PERMISSION_MIGRATION, 'admin_account_revoke'],
   [LIMITS_MIGRATION, 'credit_grant'],
