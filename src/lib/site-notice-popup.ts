@@ -320,21 +320,12 @@ export function hasAuthCompleteQuery(search: string) {
   return params.get('login') === 'success' || params.get('logout') === 'success'
 }
 
-// ── 5-3. 닫기·오늘 하루 보지 않기 저장(저장소는 인자로 받는다) ─────────────────────────────────────
+// ── 5-3. 닫기·다시 보지 않기 저장(저장소는 인자로 받는다) ─────────────────────────────────────────
+// 2026-12-05 대표 요청: [오늘 하루 보지 않기] → [다시 보지 않기]. 같은 공지(지문)는 그 브라우저에서 다시 뜨지 않는다.
+// 공지 내용(제목·본문·링크)을 바꾸면 지문이 바뀌어 다시 뜬다.
 export const NOTICE_POPUP_STORAGE_PREFIX = 'site-notice-popup:'
 export const closedStorageKey = (sha: string) => `${NOTICE_POPUP_STORAGE_PREFIX}closed:${sha}`
-export const hideTodayStorageKey = (sha: string) => `${NOTICE_POPUP_STORAGE_PREFIX}hide-today:${sha}`
-
-const KST_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Seoul',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
-
-export function kstDateString(nowMs: number) {
-  return KST_DATE_FORMAT.format(new Date(nowMs))
-}
+export const hideForeverStorageKey = (sha: string) => `${NOTICE_POPUP_STORAGE_PREFIX}hide:${sha}`
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key'> & { readonly length: number }
 // 저장소 객체를 꺼내는 함수. getter 가 던질 수 있으므로(사이트 데이터 차단) 함수로 받아 try 안에서 부른다.
@@ -387,12 +378,11 @@ function removeOtherKeys(getStorage: StorageGetter, keepSha: string) {
 
 export function isNoticePopupDismissed(
   sha: string,
-  nowMs: number,
   storages: { session: StorageGetter; local: StorageGetter }
 ) {
   if (memoryDismissed.has(sha)) return true
   if (safeGet(storages.session, closedStorageKey(sha)) === '1') return true
-  return safeGet(storages.local, hideTodayStorageKey(sha)) === kstDateString(nowMs)
+  return safeGet(storages.local, hideForeverStorageKey(sha)) === '1'
 }
 
 // [닫기]·Esc·링크: 같은 탭 sessionStorage. 실패하면 메모리만.
@@ -401,11 +391,11 @@ export function markNoticePopupClosed(sha: string, storages: { session: StorageG
   safeSet(storages.session, closedStorageKey(sha), '1')
 }
 
-// [오늘 하루 보지 않기]: localStorage 에 한국 날짜. 다른 지문의 키는 지운다.
-export function markNoticePopupHiddenToday(sha: string, nowMs: number, storages: { local: StorageGetter }) {
+// [다시 보지 않기]: localStorage 에 '1'(날짜와 상관없이). 다른 지문의 키는 지운다.
+export function markNoticePopupHiddenForever(sha: string, storages: { local: StorageGetter }) {
   memoryDismissed.add(sha)
   removeOtherKeys(storages.local, sha)
-  safeSet(storages.local, hideTodayStorageKey(sha), kstDateString(nowMs))
+  safeSet(storages.local, hideForeverStorageKey(sha), '1')
 }
 
 // ── 4-2. 입력 검사(DB save_site_notice_popup 과 같은 규칙, 예시 묶음 tests/fixtures/bundle15-notice-input-examples.json) ──

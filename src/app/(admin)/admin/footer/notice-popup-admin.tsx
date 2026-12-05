@@ -312,7 +312,7 @@ export function NoticePopupAdmin({ data: initialData }: { data: NoticePopupAdmin
         open={previewOpen}
         content={previewContent}
         onClose={() => setPreviewOpen(false)}
-        onHideToday={() => setPreviewOpen(false)}
+        onHideForever={() => setPreviewOpen(false)}
         onLinkClick={(event) => {
           event.preventDefault()
           setPreviewOpen(false)

@@ -18,7 +18,7 @@ import {
   isNoticePopupExcludedPath,
   isNoticePopupInWindow,
   markNoticePopupClosed,
-  markNoticePopupHiddenToday,
+  markNoticePopupHiddenForever,
   type ActiveSiteNoticePopup,
   type StorageGetter,
 } from '@/lib/site-notice-popup'
@@ -36,15 +36,15 @@ interface SiteNoticePopupDialogProps {
   preview?: boolean
   // [닫기]·Esc
   onClose: () => void
-  // [오늘 하루 보지 않기]
-  onHideToday: () => void
+  // [다시 보지 않기]
+  onHideForever: () => void
   // 링크를 누름(닫기로 친다). 관리자 미리보기는 event.preventDefault() 로 이동을 막는다.
   onLinkClick: (event: MouseEvent<HTMLAnchorElement>) => void
 }
 
 // 표시 전용(저장소를 쓰지 않음). 회원 화면 팝업과 관리자 카드 [미리보기]가 같이 쓴다.
 // 판의 직계 자식은 정확히 3개(머리·가운데 칸·버튼 줄): 높이 제한 grid 가 깨지지 않게 한다.
-export function SiteNoticePopupDialog({ open, content, preview = false, onClose, onHideToday, onLinkClick }: SiteNoticePopupDialogProps) {
+export function SiteNoticePopupDialog({ open, content, preview = false, onClose, onHideForever, onLinkClick }: SiteNoticePopupDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
 
@@ -118,8 +118,8 @@ export function SiteNoticePopupDialog({ open, content, preview = false, onClose,
         </div>
 
         <StudioDialogFooter>
-          <Button type="button" variant="brandOutline" onClick={onHideToday}>
-            오늘 하루 보지 않기
+          <Button type="button" variant="brandOutline" onClick={onHideForever}>
+            다시 보지 않기
           </Button>
           <Button type="button" variant="brand" onClick={onClose}>
             닫기
@@ -153,7 +153,7 @@ export function SiteNoticePopup({ popup }: { popup: ActiveSiteNoticePopup | null
     if (hasAuthCompleteQuery(window.location.search)) return
     const now = Date.now()
     if (!popup.preview && !isNoticePopupInWindow(popup, now)) return
-    if (isNoticePopupDismissed(popup.contentSha256, now, { session: sessionStorageGetter, local: localStorageGetter })) return
+    if (isNoticePopupDismissed(popup.contentSha256, { session: sessionStorageGetter, local: localStorageGetter })) return
     setOpen(true)
   }, [pathname, popup])
 
@@ -171,8 +171,8 @@ export function SiteNoticePopup({ popup }: { popup: ActiveSiteNoticePopup | null
       preview={popup.preview}
       onClose={close}
       onLinkClick={close}
-      onHideToday={() => {
-        markNoticePopupHiddenToday(popup.contentSha256, Date.now(), { local: localStorageGetter })
+      onHideForever={() => {
+        markNoticePopupHiddenForever(popup.contentSha256, { local: localStorageGetter })
         setOpen(false)
       }}
     />

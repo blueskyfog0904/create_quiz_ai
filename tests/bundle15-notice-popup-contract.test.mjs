@@ -10,16 +10,15 @@ const {
   closedStorageKey,
   getNoticeRecordProblems,
   hasAuthCompleteQuery,
-  hideTodayStorageKey,
+  hideForeverStorageKey,
   isNoticePopupDismissed,
   isNoticePopupExcludedPath,
   isNoticePopupInWindow,
   isNoticeRecordGood,
   isoToKstLocalInput,
-  kstDateString,
   kstLocalInputToIso,
   markNoticePopupClosed,
-  markNoticePopupHiddenToday,
+  markNoticePopupHiddenForever,
   resetNoticePopupMemory,
   shouldServeNoticePopup,
   validateNoticePopupInput,
@@ -87,34 +86,38 @@ test('노출 판정: 꺼짐·끝·지문 형식, 시작 전 행도 서버는 넘
   assert.equal(isNoticePopupInWindow({ ...base, contentSha256: SHA.toUpperCase() }, now), false)
 })
 
-// ── 5-3 오늘 하루·닫기·저장소 실패 ────────────────────────────────────────────────────────────────
-test('오늘 하루: 한국 날짜 경계(UTC 14:59:59 → 전날, 15:00:00 → 다음 날)', () => {
-  assert.equal(kstDateString(Date.parse('2026-12-10T14:59:59Z')), '2026-12-10')
-  assert.equal(kstDateString(Date.parse('2026-12-10T15:00:00Z')), '2026-12-11')
-})
-
-test('오늘 하루: 오늘이면 안 뜨고 어제 날짜면 뜨며, 쓸 때 다른 지문 키는 지운다', () => {
+// ── 5-3 다시 보지 않기·닫기·저장소 실패 ───────────────────────────────────────────────────────────
+// 2026-12-05 대표 요청: [오늘 하루 보지 않기] → [다시 보지 않기](날짜와 상관없이, 같은 지문은 다시 안 뜸).
+test('다시 보지 않기: 누르면 날짜가 바뀌어도 안 뜨고, 지문이 바뀌면 다시 뜨며, 쓸 때 다른 지문 키는 지운다', () => {
   resetNoticePopupMemory()
   const local = fakeStorage()
   const session = fakeStorage()
   const storages = { local: () => local, session: () => session }
-  const now = Date.parse('2026-12-10T12:00:00+09:00')
-  local.setItem(hideTodayStorageKey(SHA), '2026-12-09')
-  assert.equal(isNoticePopupDismissed(SHA, now, storages), false)
-  local.setItem(hideTodayStorageKey(OTHER_SHA), '2026-12-10')
+  assert.equal(isNoticePopupDismissed(SHA, storages), false)
+  local.setItem(hideForeverStorageKey(OTHER_SHA), '1')
   local.setItem(closedStorageKey(OTHER_SHA), '1')
+  local.setItem('site-notice-popup:hide-today:' + OTHER_SHA, '2026-12-10')
   local.setItem('unrelated', 'x')
-  markNoticePopupHiddenToday(SHA, now, storages)
-  assert.equal(local.getItem(hideTodayStorageKey(SHA)), '2026-12-10')
-  assert.equal(local.getItem(hideTodayStorageKey(OTHER_SHA)), null)
+  markNoticePopupHiddenForever(SHA, storages)
+  assert.equal(local.getItem(hideForeverStorageKey(SHA)), '1')
+  assert.equal(local.getItem(hideForeverStorageKey(OTHER_SHA)), null)
   assert.equal(local.getItem(closedStorageKey(OTHER_SHA)), null)
+  assert.equal(local.getItem('site-notice-popup:hide-today:' + OTHER_SHA), null)
   assert.equal(local.getItem('unrelated'), 'x')
   resetNoticePopupMemory()
-  assert.equal(isNoticePopupDismissed(SHA, now, storages), true)
-  // 한국 자정이 지나면 다시 뜬다
-  assert.equal(isNoticePopupDismissed(SHA, Date.parse('2026-12-11T00:00:00+09:00'), storages), false)
-  // 지문이 바뀌면 다시 뜬다
-  assert.equal(isNoticePopupDismissed(OTHER_SHA, now, storages), false)
+  assert.equal(isNoticePopupDismissed(SHA, storages), true)
+  // 지문이 바뀌면(공지 내용을 고치면) 다시 뜬다
+  assert.equal(isNoticePopupDismissed(OTHER_SHA, storages), false)
+})
+
+test('다시 보지 않기: 옛 [오늘 하루] 키만 있으면 다시 뜬다(값이 1 일 때만 숨김)', () => {
+  resetNoticePopupMemory()
+  const local = fakeStorage()
+  const storages = { local: () => local, session: () => fakeStorage() }
+  local.setItem('site-notice-popup:hide-today:' + SHA, '2026-12-05')
+  assert.equal(isNoticePopupDismissed(SHA, storages), false)
+  local.setItem(hideForeverStorageKey(SHA), '2026-12-05')
+  assert.equal(isNoticePopupDismissed(SHA, storages), false)
 })
 
 test('닫기: sessionStorage 에 지문 키, 같은 탭에서는 다시 안 뜬다', () => {
@@ -123,19 +126,19 @@ test('닫기: sessionStorage 에 지문 키, 같은 탭에서는 다시 안 뜬�
   markNoticePopupClosed(SHA, { session: () => session })
   assert.equal(session.getItem(closedStorageKey(SHA)), '1')
   resetNoticePopupMemory()
-  assert.equal(isNoticePopupDismissed(SHA, Date.now(), { session: () => session, local: () => fakeStorage() }), true)
+  assert.equal(isNoticePopupDismissed(SHA, { session: () => session, local: () => fakeStorage() }), true)
 })
 
 test('저장소 실패: getItem·setItem 이 던져도 예외 없음, 메모리로 같은 탭 안에서 다시 안 뜸, 읽기 실패 → 뜸', () => {
   resetNoticePopupMemory()
   const broken = fakeStorage({ throwGet: true, throwSet: true })
   const storages = { local: () => broken, session: () => broken }
-  assert.equal(isNoticePopupDismissed(SHA, Date.now(), storages), false)
+  assert.equal(isNoticePopupDismissed(SHA, storages), false)
   assert.doesNotThrow(() => markNoticePopupClosed(SHA, storages))
-  assert.equal(isNoticePopupDismissed(SHA, Date.now(), storages), true)
+  assert.equal(isNoticePopupDismissed(SHA, storages), true)
   resetNoticePopupMemory()
-  assert.doesNotThrow(() => markNoticePopupHiddenToday(SHA, Date.now(), storages))
-  assert.equal(isNoticePopupDismissed(SHA, Date.now(), storages), true)
+  assert.doesNotThrow(() => markNoticePopupHiddenForever(SHA, storages))
+  assert.equal(isNoticePopupDismissed(SHA, storages), true)
 })
 
 test('저장소 실패: 저장소 객체 접근(getter)부터 던져도 예외 없음', () => {
@@ -147,10 +150,10 @@ test('저장소 실패: 저장소 객체 접근(getter)부터 던져도 예외 �
   }
   try {
     const storages = { local: () => globalThis.localStorage, session: () => globalThis.sessionStorage }
-    assert.equal(isNoticePopupDismissed(SHA, Date.now(), storages), false)
+    assert.equal(isNoticePopupDismissed(SHA, storages), false)
     assert.doesNotThrow(() => markNoticePopupClosed(SHA, storages))
-    assert.doesNotThrow(() => markNoticePopupHiddenToday(SHA, Date.now(), storages))
-    assert.equal(isNoticePopupDismissed(SHA, Date.now(), storages), true)
+    assert.doesNotThrow(() => markNoticePopupHiddenForever(SHA, storages))
+    assert.equal(isNoticePopupDismissed(SHA, storages), true)
   } finally {
     for (const name of ['localStorage', 'sessionStorage']) {
       if (originals[name]) Object.defineProperty(globalThis, name, originals[name])
@@ -264,10 +267,10 @@ test('팝업 판: 공용 판·높이 제한·움직임 줄이기 클래스, 직�
   assert.match(children, /<div className="relative min-h-0">\n {10}<div\n {12}ref=\{scrollRef\}\n {12}tabIndex=\{0\}/)
   assert.match(children, /className="h-full overflow-y-auto/)
   assert.match(children, /aria-hidden="true"\n {14}className="pointer-events-none absolute inset-x-0 bottom-0/)
-  // 버튼 순서: 오늘 하루 보지 않기(brandOutline) → 닫기(brand)
+  // 버튼 순서: 다시 보지 않기(brandOutline) → 닫기(brand)
   const footer = children.match(/<StudioDialogFooter>([\s\S]*?)<\/StudioDialogFooter>/)[1]
-  assert.ok(footer.indexOf('variant="brandOutline"') < footer.indexOf('오늘 하루 보지 않기'))
-  assert.ok(footer.indexOf('오늘 하루 보지 않기') < footer.indexOf('variant="brand"'))
+  assert.ok(footer.indexOf('variant="brandOutline"') < footer.indexOf('다시 보지 않기'))
+  assert.ok(footer.indexOf('다시 보지 않기') < footer.indexOf('variant="brand"'))
   assert.ok(footer.indexOf('variant="brand"') < footer.indexOf('닫기'))
   // 링크를 누르면 닫기로 친다
   assert.match(popupSource, /onLinkClick=\{close\}/)
