@@ -94,7 +94,7 @@ export function SiteNoticePopupDialog({ open, content, preview = false, onClose,
             ref={scrollRef}
             tabIndex={0}
             onScroll={updateOverflow}
-            className="h-full overflow-y-auto rounded-md outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
+            className="h-full overflow-y-auto rounded-md px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
           >
             <StudioDialogDescription className="text-left">{content.body}</StudioDialogDescription>
             {content.linkUrl && content.linkLabel ? (
