@@ -108,7 +108,7 @@ test('④ 서버 액션(A1~A3)은 숨은 입력 이름으로 토큰을 읽고, �
 })
 
 // 로그인·가입 서버 액션을 가짜 Supabase 로 실제 실행한다.
-function loadAuthActions(authResult) {
+function loadAuthActions(authResult, existingProvider = 'unknown') {
   const calls = []
   const supabase = {
     auth: {
@@ -126,12 +126,58 @@ function loadAuthActions(authResult) {
       isSignupResendIntervalError: () => false,
       parseConsentSubmission: () => ({ items: [] }),
     },
-    '@/lib/signup-consent-server': { recordUserConsents: async () => ({ ok: true }), validateConsentSubmission: async () => null },
+    '@/lib/signup-consent-server': {
+      recordUserConsents: async (...args) => { calls.push(['recordUserConsents', ...args]); return { ok: true } },
+      validateConsentSubmission: async () => null,
+    },
     '@/lib/member-suspension': { ACCOUNT_BLOCKED_LOGIN_ERROR: 'account_blocked', AUTH_USER_BANNED_CODE: 'user_banned', MEMBER_SUSPENSION_FALLBACK_TEXTS: { loginBlocked: 'x' } },
     '@/lib/member-suspension-policy-server': { getMemberSuspensionPolicyCached: async () => null },
+    '@/lib/signup-existing-account-server': {
+      findExistingAccountProvider: async (email) => { calls.push(['findExistingAccountProvider', email]); return existingProvider },
+    },
   })
   return { actions, calls }
 }
+
+const signupForm = () => {
+  const form = loginForm('tok-3')
+  form.set('phone', '010-0000-0000')
+  form.set('consents', '{}')
+  return form
+}
+
+test('이미 가입된 이메일: identities 가 빈 응답이면 가입 방법을 찾아 안내하고, 새 가입·미인증 재발송은 성공 그대로', async () => {
+  const existing = { data: { session: null, user: { id: 'fake', identities: [] } }, error: null }
+
+  const kakao = loadAuthActions(existing, 'kakao')
+  const kakaoResult = await kakao.actions.signup(signupForm())
+  assert.equal(kakaoResult.success, false)
+  assert.equal(kakaoResult.code, 'EMAIL_ALREADY_REGISTERED')
+  assert.equal(kakaoResult.existingProvider, 'kakao')
+  assert.match(kakaoResult.error, /카카오로 가입된 이메일/)
+  assert.deepEqual(kakao.calls[1], ['findExistingAccountProvider', 'member@example.com'])
+  assert.equal(kakao.calls.some(([name]) => name === 'recordUserConsents'), false, '기존 계정에는 동의를 기록하지 않는다')
+
+  for (const provider of ['email', 'unknown']) {
+    const other = loadAuthActions(existing, provider)
+    const result = await other.actions.signup(signupForm())
+    assert.equal(result.code, 'EMAIL_ALREADY_REGISTERED', provider)
+    assert.match(result.error, /^이미 가입된 이메일입니다/, provider)
+  }
+
+  // 새 계정·미인증 기존 계정(이메일 identity 있음)은 찾지 않고 성공
+  const fresh = loadAuthActions({ data: { session: null, user: { id: 'u2', identities: [{ provider: 'email' }] } }, error: null })
+  const freshResult = await fresh.actions.signup(signupForm())
+  assert.equal(freshResult.success, true)
+  assert.equal(fresh.calls.some(([name]) => name === 'findExistingAccountProvider'), false)
+  assert.equal(fresh.calls.some(([name]) => name === 'recordUserConsents'), true)
+
+  // 캡챠 실패면 계정을 찾지 않는다(캡챠 없이 가입 여부를 알아보는 길이 아님)
+  const captcha = loadAuthActions({ data: { session: null, user: null }, error: { code: 'captcha_failed', message: 'captcha protection: request disallowed (no captcha_token found)' } }, 'kakao')
+  const captchaResult = await captcha.actions.signup(signupForm())
+  assert.equal(captchaResult.captchaFailed, true)
+  assert.equal(captcha.calls.some(([name]) => name === 'findExistingAccountProvider'), false)
+})
 
 const loginForm = (token) => {
   const formData = new FormData()

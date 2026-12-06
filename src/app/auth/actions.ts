@@ -14,6 +14,13 @@ import { recordUserConsents, validateConsentSubmission } from '@/lib/signup-cons
 import { ACCOUNT_BLOCKED_LOGIN_ERROR, AUTH_USER_BANNED_CODE, MEMBER_SUSPENSION_FALLBACK_TEXTS } from '@/lib/member-suspension'
 import { getMemberSuspensionPolicyCached } from '@/lib/member-suspension-policy-server'
 import { TURNSTILE_MESSAGES, TURNSTILE_RESPONSE_FIELD, isCaptchaError, readCaptchaToken } from '@/lib/turnstile'
+import { findExistingAccountProvider } from '@/lib/signup-existing-account-server'
+
+// 이미 가입된 이메일 안내(2026-12-06 대표 결정: 카카오로 가입한 이메일로 다시 가입하면 메일이 오지 않아 회원이 헷갈림)
+const EXISTING_ACCOUNT_MESSAGES = {
+  kakao: '이미 카카오로 가입된 이메일입니다. 로그인 화면에서 [카카오로 시작하기]를 이용해 주세요.',
+  email: '이미 가입된 이메일입니다. 로그인하거나 비밀번호 찾기를 이용해 주세요.',
+} as const
 
 // 31번: 캡챠 실패 응답(계정 판정보다 캡챠를 먼저 보므로 계정이 있는지와 무관하다). 화면은 captchaFailed 를 보고 위젯 상태에 맞는 문구로 바꾼다.
 const CAPTCHA_FAILED_RESULT = { success: false as const, captchaFailed: true as const, error: TURNSTILE_MESSAGES.verifyFailed }
@@ -124,7 +131,7 @@ export async function signup(formData: FormData) {
     }
   })
 
-  // 새 계정·이미 있는 이메일·미인증 기존 계정 세 경우의 응답 모양을 같게 둔다(계정이 있는지 드러내지 않는다).
+  // 새 계정·미인증 기존 계정(인증 메일을 다시 보냄)은 같은 성공 응답을 준다.
   const successResult = {
     success: true as const,
     data: { email, phone },
@@ -144,7 +151,21 @@ export async function signup(formData: FormData) {
     return { success: false as const, error: describeSignupError(error.message) }
   }
 
-  // 이미 인증된 이메일이면 identities 가 빈 가짜 사용자가 온다 — 기록하지 않는다.
+  // 이미 인증을 마친 계정(이메일·카카오)이면 Supabase 는 identities 가 빈 가짜 사용자를 주고 메일을 보내지 않는다.
+  // 캡챠를 통과한 요청만 여기에 오므로, 가입된 이메일임과 가입 방법을 알려 준다. 동의는 기록하지 않는다.
+  // 전제: Supabase 캡챠(31번 Turnstile)가 켜져 있어야 한다. 캡챠를 끄면 이 안내가 캡챠 없이 가입 여부를 알아보는 길이 된다.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    const provider = await findExistingAccountProvider(email)
+    console.warn('[Signup Action] existing account', { provider })
+    return {
+      success: false as const,
+      code: 'EMAIL_ALREADY_REGISTERED' as const,
+      existingProvider: provider,
+      error: provider === 'kakao' ? EXISTING_ACCOUNT_MESSAGES.kakao : EXISTING_ACCOUNT_MESSAGES.email,
+    }
+  }
+
+  // 여기 오는 것은 새 계정·미인증 기존 계정(이메일 identity 가 있음)이다.
   // 기록 조건(미인증 이메일 계정, 재가입이면 선택 철회만)은 DB 함수가 다시 판정한다. 기록 실패는 로그만(첫 로그인 동의 화면이 받는다).
   const hasEmailIdentity = (data.user?.identities ?? []).some((identity) => identity.provider === 'email')
   if (data.user && hasEmailIdentity) {

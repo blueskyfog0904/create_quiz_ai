@@ -407,6 +407,12 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
 
       if (!result.success && 'captchaFailed' in result && result.captchaFailed) {
         toast.error(turnstile.failureMessage(statusAtSubmit))
+      } else if (!result.success && 'code' in result && result.code === 'EMAIL_ALREADY_REGISTERED') {
+        // 이미 가입된 이메일(카카오 가입 포함): 메일이 오지 않으므로 로그인으로 안내한다.
+        toast.error(result.error, {
+          duration: 10000,
+          action: { label: '로그인하기', onClick: () => router.push('/login') },
+        })
       } else if (!result.success) {
         const consentCode = 'consentCode' in result ? result.consentCode : undefined
         if (consentCode === 'CONSENT_ITEM_CHANGED' || consentCode === 'CONSENT_REQUIRED_MISSING') {
@@ -417,7 +423,7 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
         }
         toast.error(`회원가입 실패: ${result.error}`)
       } else if (result.data) {
-        // 선택 항목 접수 안내: 새 계정·이미 있는 이메일 모두 똑같이 참인 문구(처리 결과는 로그인 뒤 선택 동의 관리에서).
+        // 선택 항목 접수 안내: 새 계정·미인증 기존 계정 모두 똑같이 참인 문구(처리 결과는 로그인 뒤 선택 동의 관리에서).
         setEmailReceipts(
           consentItems
             .filter((item) => !item.required)

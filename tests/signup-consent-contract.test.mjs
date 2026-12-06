@@ -217,10 +217,10 @@ test('돈 API: 크레딧 차감·자료 구매·충전 주문을 부르는 회�
   }
 })
 
-test('이메일 가입: 검사 → signUp → 이메일 identity 가 있을 때만 기록, 응답 모양은 세 경우 같고 처리 결과 틀은 쓰지 않는다', () => {
+test('이메일 가입: 검사 → signUp → 이미 가입된 이메일 안내 → 이메일 identity 가 있을 때만 기록, 처리 결과 틀은 쓰지 않는다', () => {
   const action = read('src/app/auth/actions.ts')
   const signup = action.slice(action.indexOf('export async function signup('))
-  const order = ['parseConsentSubmission(', 'validateConsentSubmission(', 'auth.signUp(', "identity.provider === 'email'", "recordUserConsents(data.user.id, consents, 'email_signup')"]
+  const order = ['parseConsentSubmission(', 'validateConsentSubmission(', 'auth.signUp(', 'findExistingAccountProvider(email)', "code: 'EMAIL_ALREADY_REGISTERED'", "identity.provider === 'email'", "recordUserConsents(data.user.id, consents, 'email_signup')"]
   let last = -1
   for (const step of order) {
     const at = signup.indexOf(step)
