@@ -217,26 +217,14 @@ test('돈 API: 크레딧 차감·자료 구매·충전 주문을 부르는 회�
   }
 })
 
-test('이메일 가입: 검사 → signUp → 이미 가입된 이메일 안내 → 이메일 identity 가 있을 때만 기록, 처리 결과 틀은 쓰지 않는다', () => {
+test('이메일 일반가입 없음(2026-12-07 대표 결정): 가입 액션·이메일 가입 전용 보조 함수가 없다(동의 기록은 카카오·동의 화면·마이페이지만)', () => {
   const action = read('src/app/auth/actions.ts')
-  const signup = action.slice(action.indexOf('export async function signup('))
-  const order = ['parseConsentSubmission(', 'validateConsentSubmission(', 'auth.signUp(', 'findExistingAccountProvider(email)', "code: 'EMAIL_ALREADY_REGISTERED'", "identity.provider === 'email'", "recordUserConsents(data.user.id, consents, 'email_signup')"]
-  let last = -1
-  for (const step of order) {
-    const at = signup.indexOf(step)
-    assert.ok(at > last, step)
-    last = at
+  assert.doesNotMatch(action, /export async function signup\(|auth\.signUp\(|'email_signup'/)
+  for (const name of ['isSignupResendIntervalError', 'describeSignupError', 'formatOptionalReceipt']) {
+    assert.equal(consent[name], undefined, name)
   }
-  assert.match(signup, /isSignupResendIntervalError\(error\.message\)\) \{[\s\S]*?return successResult/)
-  assert.doesNotMatch(signup, /return \{ success: false as const, error: error\.message/)
   const client = read('src/app/(auth)/signup/signup-client.tsx')
-  assert.match(client, /setEmailReceipts\([\s\S]*?formatOptionalReceipt\(consentForm\.texts\.optionalReceiptTemplate/)
-  assert.doesNotMatch(client.slice(client.indexOf('async function handleSignup'), client.indexOf('async function handleKakaoSignup')), /formatOptionalResult/)
-
-  assert.equal(consent.isSignupResendIntervalError('For security purposes, you can only request this after 52 seconds.'), true)
-  assert.equal(consent.isSignupResendIntervalError('Email rate limit exceeded'), false)
-  assert.equal(consent.isSignupResendIntervalError('Please wait before requesting again'), false)
-  assert.equal(consent.describeSignupError('Email rate limit exceeded'), '지금은 가입 메일을 보낼 수 없습니다. 잠시 후 다시 시도해 주세요.')
+  assert.doesNotMatch(client, /handleSignup|setEmailReceipts/)
 })
 
 test('카카오 가입: 필수 미체크면 OAuth 로 넘어가지 않고, 완료는 동의 기록과 한 트랜잭션, 결과 안내는 DB 기록으로', () => {
@@ -381,7 +369,6 @@ test('후기 작성자 프로필 이미지는 읽지도 보이지도 않는다(�
 test('항목이 바뀌었다는 응답(ITEM_CHANGED·REQUIRED_MISSING)을 받으면 체크를 비우고 최신 항목을 다시 보여 준다', () => {
   const signup = read('src/app/(auth)/signup/signup-client.tsx')
   assert.match(signup, /const resetConsentsAfterChange = \(\) => \{\n\s+clearKakaoConsentDraft\(\)\n\s+setConsentChecked\(\{\}\)/)
-  assert.match(signup, /'CONSENT_REQUIRED_MISSING'\) \{[\s\S]{0,300}resetConsentsAfterChange\(\)\n\s+setIsEmailSignupMode\(false\)/)
   assert.match(signup, /result\.code === 'CONSENT_REQUIRED_MISSING'\) \{\n\s+resetConsentsAfterChange\(\)/)
   assert.match(read('src/app/(auth)/consent/consent-client.tsx'), /'CONSENT_REQUIRED_MISSING'\) \{[\s\S]{0,200}setChecked\(\{\}\)/)
   // 이메일 가입 접수 문구는 세 경우 모두 참이어야 한다(기록되지 않은 기존 계정에도 거짓이 아니게 '새 계정').

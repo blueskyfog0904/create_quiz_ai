@@ -167,19 +167,6 @@ export async function loadConsentFormData(): Promise<ConsentFormData> {
   return { ok: true, items, texts, privacyPolicyHref: privacy.href }
 }
 
-// 이메일 가입 사전 검사(계정을 만들기 전에). 문제없으면 null, 아니면 오류 이름.
-export async function validateConsentSubmission(items: ConsentSubmissionItem[]) {
-  const form = await loadConsentFormData()
-  if (!form.ok) {
-    return form.code
-  }
-  const { data, error } = await consentDb().rpc('consent_validate_submission', { p_items: items })
-  if (error) {
-    return extractConsentErrorCode(error.message) ?? 'CONSENT_LOAD_FAILED'
-  }
-  return typeof data === 'string' && data ? data : null
-}
-
 export type RecordConsentsOutcome =
   | { ok: true; results: ConsentRecordResult[] }
   | { ok: false; code: string }

@@ -28,7 +28,7 @@ const turnstile = load('src/lib/turnstile.ts')
 // 1-1 표의 대상(A1~A7)
 const TARGETS = {
   A1: { path: 'src/app/auth/actions.ts', call: 'signInWithPassword' },
-  A2: { path: 'src/app/auth/actions.ts', call: 'signUp' },
+  // A2(이메일 일반가입 signUp)는 2026-12-07 대표 결정으로 없앴다 — ② 가 src 에 signUp 이 다시 생기면 실패한다.
   A3: { path: 'src/app/auth/password-reset-actions.ts', call: 'resetPasswordForEmail' },
   A4: { path: 'src/app/(admin-auth)/admin/login/_components/admin-login-view.tsx', call: 'signInWithPassword' },
   A5: { path: 'src/app/(solvook)/mypage/profile/_components/profile-view.tsx', call: 'signInWithPassword' },
@@ -95,7 +95,6 @@ test('④ 서버 액션(A1~A3)은 숨은 입력 이름으로 토큰을 읽고, �
   }
   for (const path of [
     'src/app/(auth)/login/page.tsx',
-    'src/app/(auth)/signup/signup-client.tsx',
     'src/app/(auth)/forgot-password/forgot-password-form.tsx',
   ]) {
     assert.match(read(path), /formData\.set\(TURNSTILE_RESPONSE_FIELD, turnstile\.token \?\? ''\)/, path)
@@ -107,76 +106,29 @@ test('④ 서버 액션(A1~A3)은 숨은 입력 이름으로 토큰을 읽고, �
   assert.equal(turnstile.readCaptchaToken(' tok '), 'tok')
 })
 
-// 로그인·가입 서버 액션을 가짜 Supabase 로 실제 실행한다.
-function loadAuthActions(authResult, existingProvider = 'unknown') {
+// 로그인 서버 액션을 가짜 Supabase 로 실제 실행한다.
+function loadAuthActions(authResult) {
   const calls = []
   const supabase = {
     auth: {
       signInWithPassword: async (args) => { calls.push(['signInWithPassword', args]); return authResult },
-      signUp: async (args) => { calls.push(['signUp', args]); return authResult },
     },
   }
   const actions = loadQuiet('src/app/auth/actions.ts', {
     'next/cache': { revalidatePath: () => {} },
     '@/lib/supabase/server': { createClient: async () => supabase },
-    '@/lib/admin-accounts-shared': load('src/lib/admin-accounts-shared.ts'),
-    '@/lib/signup-consent': {
-      describeSignupError: (message) => `가입 오류: ${message}`,
-      getConsentErrorMessage: () => 'consent',
-      isSignupResendIntervalError: () => false,
-      parseConsentSubmission: () => ({ items: [] }),
-    },
-    '@/lib/signup-consent-server': {
-      recordUserConsents: async (...args) => { calls.push(['recordUserConsents', ...args]); return { ok: true } },
-      validateConsentSubmission: async () => null,
-    },
     '@/lib/member-suspension': { ACCOUNT_BLOCKED_LOGIN_ERROR: 'account_blocked', AUTH_USER_BANNED_CODE: 'user_banned', MEMBER_SUSPENSION_FALLBACK_TEXTS: { loginBlocked: 'x' } },
     '@/lib/member-suspension-policy-server': { getMemberSuspensionPolicyCached: async () => null },
-    '@/lib/signup-existing-account-server': {
-      findExistingAccountProvider: async (email) => { calls.push(['findExistingAccountProvider', email]); return existingProvider },
-    },
   })
   return { actions, calls }
 }
 
-const signupForm = () => {
-  const form = loginForm('tok-3')
-  form.set('phone', '010-0000-0000')
-  form.set('consents', '{}')
-  return form
-}
-
-test('이미 가입된 이메일: identities 가 빈 응답이면 가입 방법을 찾아 안내하고, 새 가입·미인증 재발송은 성공 그대로', async () => {
-  const existing = { data: { session: null, user: { id: 'fake', identities: [] } }, error: null }
-
-  const kakao = loadAuthActions(existing, 'kakao')
-  const kakaoResult = await kakao.actions.signup(signupForm())
-  assert.equal(kakaoResult.success, false)
-  assert.equal(kakaoResult.code, 'EMAIL_ALREADY_REGISTERED')
-  assert.equal(kakaoResult.existingProvider, 'kakao')
-  assert.match(kakaoResult.error, /카카오로 가입된 이메일/)
-  assert.deepEqual(kakao.calls[1], ['findExistingAccountProvider', 'member@example.com'])
-  assert.equal(kakao.calls.some(([name]) => name === 'recordUserConsents'), false, '기존 계정에는 동의를 기록하지 않는다')
-
-  for (const provider of ['email', 'unknown']) {
-    const other = loadAuthActions(existing, provider)
-    const result = await other.actions.signup(signupForm())
-    assert.equal(result.code, 'EMAIL_ALREADY_REGISTERED', provider)
-    assert.match(result.error, /^이미 가입된 이메일입니다/, provider)
-  }
-
-  // 새 계정·미인증 기존 계정(이메일 identity 있음)은 찾지 않고 성공
-  const fresh = loadAuthActions({ data: { session: null, user: { id: 'u2', identities: [{ provider: 'email' }] } }, error: null })
-  const freshResult = await fresh.actions.signup(signupForm())
-  assert.equal(freshResult.success, true)
-  assert.equal(fresh.calls.some(([name]) => name === 'findExistingAccountProvider'), false)
-  assert.equal(fresh.calls.some(([name]) => name === 'recordUserConsents'), true)
-
-  // 캡챠 실패면 계정을 찾지 않는다(캡챠 없이 가입 여부를 알아보는 길이 아님)
-  const captcha = loadAuthActions({ data: { session: null, user: null }, error: { code: 'captcha_failed', message: 'captcha protection: request disallowed (no captcha_token found)' } }, 'kakao')
-  const captchaResult = await captcha.actions.signup(signupForm())
-  assert.equal(captchaResult.captchaFailed, true)
-  assert.equal(captcha.calls.some(([name]) => name === 'findExistingAccountProvider'), false)
+test('이메일 일반가입 없음(2026-12-07 대표 결정): 서버 액션에 signup 이 없고, 가입 화면은 카카오 간편가입만', () => {
+  const actions = loadAuthActions({ data: { session: {}, user: { id: 'u1' } }, error: null }).actions
+  assert.equal(actions.signup, undefined)
+  const client = read('src/app/(auth)/signup/signup-client.tsx')
+  assert.doesNotMatch(client, />\s*일반가입\s*<|isEmailSignupMode|TurnstileField|name="password"|auth\/actions/)
+  assert.match(client, /onClick=\{handleKakaoSignup\}/)
 })
 
 const loginForm = (token) => {
@@ -187,7 +139,7 @@ const loginForm = (token) => {
   return formData
 }
 
-test('④ 로그인·가입 액션 실행: 토큰이 있으면 options.captchaToken, 없으면 options 없이(지금과 같은 모양)', async () => {
+test('④ 로그인 액션 실행: 토큰이 있으면 options.captchaToken, 없으면 options 없이(지금과 같은 모양)', async () => {
   const ok = { data: { session: {}, user: { id: 'u1', identities: [] } }, error: null }
   const withToken = loadAuthActions(ok)
   await withToken.actions.login(loginForm('tok-1'))
@@ -196,16 +148,9 @@ test('④ 로그인·가입 액션 실행: 토큰이 있으면 options.captchaTo
   const withoutToken = loadAuthActions(ok)
   await withoutToken.actions.login(loginForm(''))
   assert.deepEqual(withoutToken.calls, [['signInWithPassword', { email: 'member@example.com', password: 'pw' }]])
-
-  const signup = loadAuthActions(ok)
-  const form = loginForm('tok-2')
-  form.set('phone', '010-0000-0000')
-  form.set('consents', '{}')
-  await signup.actions.signup(form)
-  assert.deepEqual(signup.calls[0][1].options, { data: { phone: '010-0000-0000', provider: 'email' }, captchaToken: 'tok-2' })
 })
 
-test('⑤·⑥ 캡챠 실패 판정과 문구: 로그인·가입은 captchaFailed 로 따로, 비밀번호 틀림과 다른 문구', async () => {
+test('⑤·⑥ 캡챠 실패 판정과 문구: 로그인은 captchaFailed 로 따로, 비밀번호 틀림과 다른 문구', async () => {
   assert.equal(turnstile.isCaptchaError({ code: 'captcha_failed', message: 'captcha protection: request disallowed (no captcha_token found)' }), true)
   assert.equal(turnstile.isCaptchaError({ code: 'unexpected_failure', message: 'captcha verification process failed' }), true)
   assert.equal(turnstile.isCaptchaError({ code: 'invalid_credentials', message: 'Invalid login credentials' }), false)
@@ -214,11 +159,6 @@ test('⑤·⑥ 캡챠 실패 판정과 문구: 로그인·가입은 captchaFaile
   const captcha = { data: { session: null, user: null }, error: { code: 'captcha_failed', message: 'captcha protection: request disallowed (no captcha_token found)' } }
   const login = loadAuthActions(captcha)
   assert.deepEqual(await login.actions.login(loginForm('')), { success: false, captchaFailed: true, error: turnstile.TURNSTILE_MESSAGES.verifyFailed })
-  const signup = loadAuthActions(captcha)
-  const form = loginForm('')
-  form.set('phone', '010-0000-0000')
-  form.set('consents', '{}')
-  assert.deepEqual(await signup.actions.signup(form), { success: false, captchaFailed: true, error: turnstile.TURNSTILE_MESSAGES.verifyFailed })
 
   // 브라우저·서버 비밀번호 확인 경로(A4~A7)는 isCaptchaError 로 갈래를 나눈다
   for (const path of [TARGETS.A4.path, TARGETS.A5.path, TARGETS.A7.path]) {
@@ -307,8 +247,6 @@ test('⑫ A5·A7: 위젯은 기존 비밀번호 확인 단계에서만, 토큰�
   const a5 = read(TARGETS.A5.path)
   assert.match(a5, /const isVerifyStepOpen = isChangingPassword && !isCurrentPasswordVerified\s+const turnstile = useTurnstileGate\(isVerifyStepOpen\)/)
   assert.match(read(TARGETS.A7.path), /useTurnstileGate\(isChangingPassword && !isCurrentPasswordVerified\)/)
-  // 가입: 동의 화면에 머무는 동안이 아니라 일반가입 입력 단계가 열려 있을 때만
-  assert.match(read('src/app/(auth)/signup/signup-client.tsx'), /const turnstile = useTurnstileGate\(isEmailSignupMode && !isSuccess\)/)
   for (const source of [a5, read(TARGETS.A7.path)]) {
     // 확인 단계(!isCurrentPasswordVerified) 블록 안, 확인 단추보다 앞에 위젯
     const stepStart = source.indexOf('{!isCurrentPasswordVerified ? (')
@@ -342,7 +280,6 @@ test('⑬ 위젯 부품: 사이트 키 리터럴, 스크립트 로드 실패 연
 test('⑭ 각 화면 처리 함수의 finally 에서 reset, 버튼은 pending 에서만 막는다(글자는 그대로)', () => {
   const screens = [
     'src/app/(auth)/login/page.tsx',
-    'src/app/(auth)/signup/signup-client.tsx',
     'src/app/(auth)/forgot-password/forgot-password-form.tsx',
     TARGETS.A4.path,
     TARGETS.A5.path,
@@ -355,8 +292,8 @@ test('⑭ 각 화면 처리 함수의 finally 에서 reset, 버튼은 pending �
     assert.match(source, /turnstile\.submitBlocked/, path)
     assert.match(source, /<TurnstileField gate=\{turnstile\}/, path)
   }
-  // form action 화면(A1~A3)은 처리 중 두 번째 제출을 무시한다(같은 토큰 두 번 — 운영 기록 2026-12-03 15:27)
-  for (const path of screens.slice(0, 3)) {
+  // form action 화면(A1·A3)은 처리 중 두 번째 제출을 무시한다(같은 토큰 두 번 — 운영 기록 2026-12-03 15:27)
+  for (const path of screens.slice(0, 2)) {
     const source = read(path)
     assert.match(source, /if \(submittingRef\.current\) return\s+submittingRef\.current = true/, path)
     assert.match(source, /finally \{\s+submittingRef\.current = false/, path)

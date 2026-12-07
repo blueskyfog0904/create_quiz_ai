@@ -124,7 +124,6 @@ const PROFILE_QUERIES = {
     client: 'service', use: 'recorded', via: [['src/app/(admin)/admin/coupons/[id]/page.tsx', 'coupons.redemptions']], reason: '30번 쿠폰 사용 기록 탭의 받은 회원 이메일',
   },
   'src/lib/signup-consent-server.ts | from:select | provider, signup_completed': { client: 'service', use: 'no_contact', reason: '가입 상태' },
-  'src/lib/signup-existing-account-server.ts | from:select | provider': { client: 'service', use: 'no_contact', reason: '이미 가입된 이메일의 가입 방법(이메일·카카오) 안내 — 캡챠 통과 뒤에만' },
   'src/lib/supabase/middleware.ts | from:select | provider, signup_completed': { client: 'session', use: 'self', reason: '본인 가입 상태' },
   'src/lib/withdrawn-member-redaction-server.ts | from:select | id': { client: 'service', use: 'no_contact', count: 2, reason: '탈퇴 회원 id' },
   'src/lib/withdrawn-member-redaction-server.ts | join:user!market_refund_requests_user_id_fkey | email, display_tag': { client: 'service', use: 'withdrawn', reason: '탈퇴 회원 자료 환불(익명화돼 연락처 없음)' },

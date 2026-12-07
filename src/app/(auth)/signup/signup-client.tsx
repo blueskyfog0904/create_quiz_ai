@@ -1,10 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState, Suspense, type ReactNode } from 'react'
-import { signup } from '../../auth/actions'
+import { useEffect, useState, Suspense, type ReactNode } from 'react'
 import { ConsentChecklist, ConsentTextLine } from '@/components/auth/consent-checklist'
-import { TurnstileField, useTurnstileGate } from '@/components/auth/turnstile-field'
-import { TURNSTILE_RESPONSE_FIELD } from '@/lib/turnstile'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,13 +10,11 @@ import { toast } from 'sonner'
 import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { parseWorkspaceSubjectFromPath, withWorkspacePrefix } from '@/lib/workspace-subject'
 import { normalizeAuthNextPath } from '@/lib/auth-paths'
 import {
   buildConsentSubmission,
   clearKakaoConsentDraft,
   findMissingRequiredItems,
-  formatOptionalReceipt,
   formatOptionalResult,
   getConsentErrorMessage,
   KAKAO_CONSENT_STORAGE_KEY,
@@ -101,24 +96,8 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
   const [isKakaoProfileLoading, setIsKakaoProfileLoading] = useState(false)
-  const [isEmailSignupMode, setIsEmailSignupMode] = useState(false)
-  const [isSuccess, setIsSuccess] = useState(false)
-  // 31번: 위젯은 일반가입 입력 단계에서만 그린다 — 동의 화면에 머무는 동안 감시 타이머가 돌아 failed 가 되지 않게, 열릴 때 새 회차로
-  const turnstile = useTurnstileGate(isEmailSignupMode && !isSuccess)
-  // 31번: 처리 중 두 번째 제출은 무시(같은 토큰이 두 번 나가 성공 뒤 '보안 확인 실패'가 함께 뜨던 일 — 운영 기록 2026-12-03 15:27)
-  const submittingRef = useRef(false)
-  const [successData, setSuccessData] = useState<{ email: string, phone: string } | null>(null)
-
-  // Controlled inputs
-  const [password, setPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [phone, setPhone] = useState('')
   const searchParams = useSearchParams()
   const next = normalizeAuthNextPath(searchParams.get('next') ?? '/signup')
-  const homeHref = (() => {
-    const subject = parseWorkspaceSubjectFromPath(next)
-    return subject ? withWorkspacePrefix(subject, '/') : '/'
-  })()
   const kakaoSignupMode = searchParams.get('provider') === 'kakao' && searchParams.get('signup') === '1'
   const nextQuery = next === '/' ? '' : `?${new URLSearchParams({ next }).toString()}`
   const callbackPath = new URLSearchParams({
@@ -130,11 +109,10 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
   const [kakaoEmail, setKakaoEmail] = useState('')
   const [kakaoPhone, setKakaoPhone] = useState('')
 
-  // 약관 동의(가입 선택 화면에서 받고 일반 가입은 같은 상태를 그대로 쓴다. 카카오는 OAuth 전에 받아 확인 단계에서 다시 확인).
+  // 약관 동의(가입 선택 화면에서 받는다. 카카오는 OAuth 전에 받아 확인 단계에서 다시 확인). 2026-12-07 대표 결정: 이메일 일반가입은 없앰(로그인은 유지).
   const consentItems = consentForm.ok ? consentForm.items : []
   const [consentChecked, setConsentChecked] = useState<Record<string, boolean>>({})
   const [highlightMissing, setHighlightMissing] = useState(false)
-  const [emailReceipts, setEmailReceipts] = useState<string[]>([])
   const [kakaoResults, setKakaoResults] = useState<string[] | null>(null)
   const [kakaoCancelled, setKakaoCancelled] = useState(false)
 
@@ -364,92 +342,6 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
     loadKakaoProfile()
   }, [kakaoSignupMode, next])
 
-  const formatPhoneNumber = (value: string) => {
-    const cleaned = value.replace(/\D/g, '')
-
-    if (cleaned.length <= 3) {
-      return cleaned
-    } else if (cleaned.length <= 7) {
-      return `${cleaned.slice(0, 3)}-${cleaned.slice(3)}`
-    } else {
-      return `${cleaned.slice(0, 3)}-${cleaned.slice(3, 7)}-${cleaned.slice(7, 11)}`
-    }
-  }
-
-  const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = formatPhoneNumber(e.target.value)
-    setPhone(formatted)
-  }
-
-  async function handleSignup(formData: FormData) {
-    const formPassword = formData.get('password') as string
-    const formConfirmPassword = formData.get('confirmPassword') as string
-
-    if (formPassword !== formConfirmPassword) {
-      toast.error("비밀번호가 일치하지 않습니다.")
-      return
-    }
-
-    if (!ensureRequiredConsents() || !consentForm.ok) {
-      return
-    }
-    const submission = buildConsentSubmission(consentItems, consentChecked)
-    formData.set('consents', JSON.stringify(submission))
-    // 31번: 보내는 토큰은 state 하나로(숨은 입력에 이미 쓴 토큰이 남아 있어도 덮어쓴다)
-    formData.set(TURNSTILE_RESPONSE_FIELD, turnstile.token ?? '')
-    const statusAtSubmit = turnstile.status
-
-    if (submittingRef.current) return
-    submittingRef.current = true
-    setIsLoading(true)
-    try {
-      const result = await signup(formData)
-
-      if (!result.success && 'captchaFailed' in result && result.captchaFailed) {
-        toast.error(turnstile.failureMessage(statusAtSubmit))
-      } else if (!result.success && 'code' in result && result.code === 'EMAIL_ALREADY_REGISTERED') {
-        // 이미 가입된 이메일(카카오 가입 포함): 메일이 오지 않으므로 로그인으로 안내한다.
-        toast.error(result.error, {
-          duration: 10000,
-          action: { label: '로그인하기', onClick: () => router.push('/login') },
-        })
-      } else if (!result.success) {
-        const consentCode = 'consentCode' in result ? result.consentCode : undefined
-        if (consentCode === 'CONSENT_ITEM_CHANGED' || consentCode === 'CONSENT_REQUIRED_MISSING') {
-          // 항목이 바뀌었다: 체크를 비우고 동의 목록이 보이는 첫 화면으로 돌아가 최신 항목을 다시 보여 준다
-          // (회원이 보지 못한 새 버전에 이전 체크가 붙어 기록되지 않게).
-          resetConsentsAfterChange()
-          setIsEmailSignupMode(false)
-        }
-        toast.error(`회원가입 실패: ${result.error}`)
-      } else if (result.data) {
-        // 선택 항목 접수 안내: 새 계정·미인증 기존 계정 모두 똑같이 참인 문구(처리 결과는 로그인 뒤 선택 동의 관리에서).
-        setEmailReceipts(
-          consentItems
-            .filter((item) => !item.required)
-            .map((item) => formatOptionalReceipt(consentForm.texts.optionalReceiptTemplate, {
-              itemLabel: item.label,
-              agreed: consentChecked[item.id] === true,
-            }))
-        )
-        setSuccessData({
-          email: result.data.email || '',
-          phone: result.data.phone
-        })
-        setIsSuccess(true)
-        toast.success("회원가입이 완료되었습니다.")
-      }
-    } catch (e) {
-      console.error(e)
-      toast.error("알 수 없는 오류가 발생했습니다.")
-    } finally {
-      submittingRef.current = false
-      setIsLoading(false)
-      // 토큰은 한 번만 쓸 수 있다 — 결과와 상관없이 새 토큰을 받는다.
-      turnstile.reset()
-    }
-  }
-
   async function handleKakaoSignup() {
     if (isLoading) return
     if (!ensureRequiredConsents()) return
@@ -581,64 +473,6 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
   }
 
 
-  if (isSuccess && successData) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[calc(100vh-150px)] py-12 px-4 sm:px-6 lg:px-8">
-        <Card className="w-full max-w-md border-0 bg-transparent shadow-none ring-0">
-          <CardHeader>
-            <CardTitle className="text-2xl font-bold text-center text-green-600">
-              회원가입 완료
-            </CardTitle>
-            <CardDescription className="text-center">
-              회원가입이 성공적으로 완료되었습니다.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="bg-gray-50 p-4 rounded-lg space-y-2 border border-gray-100">
-              <div className="flex justify-between border-b border-gray-200 pb-2">
-                <span className="text-gray-500">아이디(이메일)</span>
-                <span className="font-medium">{successData.email}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-500">핸드폰</span>
-                <span className="font-medium">{successData.phone}</span>
-              </div>
-            </div>
-            {emailReceipts.length > 0 ? (
-              <div className="rounded-lg border border-gray-100 bg-white p-4 text-sm leading-6 text-gray-700">
-                {emailReceipts.map((line) => <p key={line}>{line}</p>)}
-              </div>
-            ) : null}
-            <div className="bg-yellow-50 border border-yellow-200 p-4 rounded-lg space-y-2">
-              <p className="text-sm font-semibold text-yellow-800 flex items-center gap-2">
-                <svg className="w-5 h-5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                </svg>
-                이메일 인증이 필요합니다
-              </p>
-              <p className="text-sm text-yellow-700">
-                <strong>{successData.email}</strong> 주소로 발송된 인증 메일을 확인해주세요.
-              </p>
-              <p className="text-xs text-yellow-600">
-                이메일 인증을 완료해야 로그인할 수 있습니다. 메일이 오지 않았다면 스팸함을 확인해주세요.
-              </p>
-            </div>
-          </CardContent>
-          <CardFooter>
-            <Button
-              variant="brand"
-              type="button"
-              className="w-full h-11 text-md"
-              onClick={() => window.location.assign(homeHref)}
-            >
-              메인 페이지로 이동하기
-            </Button>
-          </CardFooter>
-        </Card>
-      </div>
-    )
-  }
-
   if (kakaoSignupMode && kakaoCancelled) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[calc(100vh-150px)] py-12 px-4 sm:px-6 lg:px-8">
@@ -731,116 +565,26 @@ function SignupContent({ consentForm, upcomingNotice }: { consentForm: SignupCon
     )
   }
 
-  if (!isEmailSignupMode) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[calc(100vh-150px)] py-12 px-4 sm:px-6 lg:px-8">
-        <Card className="w-full max-w-md border-0 bg-transparent shadow-none ring-0">
-          <CardHeader className="space-y-1">
-            <CardTitle className="text-2xl font-bold text-center tracking-tight">회원가입</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {consentSection}
-            <Button
-              variant="outline"
-              type="button"
-              onClick={handleKakaoSignup}
-              disabled={isLoading}
-              className="w-full bg-[#FEE500] text-[#191919] hover:bg-[#FEE500]/90 border-none h-11 shadow-sm font-medium"
-            >
-              <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 3C5.373 3 0 6.657 0 11.172c0 2.985 2.328 5.642 5.938 7.07l-1.38 5.105c-.13.48.465.84.866.566l6.06-4.14C11.83 19.83 12.165 19.84 12.5 19.84 19.127 19.84 24.5 16.184 24.5 11.67 24.5 7.156 19.127 3 12 3z"/>
-              </svg>
-              카카오 간편가입
-            </Button>
-            <Button
-              variant="brand"
-              type="button"
-              onClick={() => {
-                if (ensureRequiredConsents()) {
-                  setIsEmailSignupMode(true)
-                }
-              }}
-              disabled={isLoading}
-              className="w-full h-11 text-md font-medium"
-            >
-              일반가입
-            </Button>
-          </CardContent>
-          <CardFooter className="flex justify-center pb-8">
-            <div className="text-sm text-gray-500">
-              이미 계정이 있으신가요? <Link href={`/login${nextQuery}`} className="underline underline-offset-4 hover:text-primary font-medium ml-1">로그인</Link>
-            </div>
-          </CardFooter>
-        </Card>
-      </div>
-    )
-  }
-
   return (
     <div className="flex flex-col items-center justify-center min-h-[calc(100vh-150px)] py-12 px-4 sm:px-6 lg:px-8">
       <Card className="w-full max-w-md border-0 bg-transparent shadow-none ring-0">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-bold text-center tracking-tight">회원가입</CardTitle>
-          <CardDescription className="text-center text-gray-500">
-            서비스 이용을 위해 정보를 입력해주세요
-          </CardDescription>
         </CardHeader>
-        <CardContent>
-          <form action={handleSignup} className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="email">이메일 (아이디) *</Label>
-              <Input id="email" name="email" type="email" placeholder="name@example.com" required className="h-10" />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="password">비밀번호 *</Label>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="h-10"
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="confirmPassword">비밀번호 확인 *</Label>
-              <Input
-                id="confirmPassword"
-                name="confirmPassword"
-                type="password"
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="h-10"
-              />
-              {confirmPassword.length > 0 && (
-                <p className={`text-xs mt-1 ${password === confirmPassword ? 'text-green-600' : 'text-red-500'}`}>
-                  {password === confirmPassword
-                    ? '비밀번호가 일치합니다.'
-                    : '비밀번호가 일치하지 않습니다.'}
-                </p>
-              )}
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="phone">휴대폰 번호 *</Label>
-              <Input
-                id="phone"
-                name="phone"
-                placeholder="010-1234-5678"
-                value={phone}
-                onChange={handlePhoneChange}
-                maxLength={13}
-                required
-                className="h-10"
-              />
-            </div>
-
-            <TurnstileField gate={turnstile} className="mt-6" />
-            <Button variant="brand" className="w-full mt-6 h-11 text-md font-medium" type="submit" disabled={isLoading || (password !== confirmPassword) || turnstile.submitBlocked}>
-              {isLoading ? '가입 처리 중...' : '가입하기'}
-            </Button>
-          </form>
+        <CardContent className="space-y-3">
+          {consentSection}
+          <Button
+            variant="outline"
+            type="button"
+            onClick={handleKakaoSignup}
+            disabled={isLoading}
+            className="w-full bg-[#FEE500] text-[#191919] hover:bg-[#FEE500]/90 border-none h-11 shadow-sm font-medium"
+          >
+            <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 3C5.373 3 0 6.657 0 11.172c0 2.985 2.328 5.642 5.938 7.07l-1.38 5.105c-.13.48.465.84.866.566l6.06-4.14C11.83 19.83 12.165 19.84 12.5 19.84 19.127 19.84 24.5 16.184 24.5 11.67 24.5 7.156 19.127 3 12 3z"/>
+            </svg>
+            카카오 간편가입
+          </Button>
         </CardContent>
         <CardFooter className="flex justify-center pb-8">
           <div className="text-sm text-gray-500">

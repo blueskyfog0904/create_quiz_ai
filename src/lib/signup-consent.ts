@@ -126,14 +126,6 @@ export function formatOptionalResult(
   }).replace(/\s{2,}/g, ' ').trim()
 }
 
-// 이메일 가입 접수 안내(새 계정·이미 있는 이메일·미인증 계정 세 경우에 똑같이 참인 문구).
-export function formatOptionalReceipt(template: string, input: { itemLabel: string; agreed: boolean }) {
-  return fillTemplate(template, {
-    '{항목}': input.itemLabel,
-    '{결과}': input.agreed ? '동의함' : '동의하지 않음',
-  })
-}
-
 // 고지 본문의 최소 강조 표기 **…** — 굵게·밑줄·크게 보인다. HTML 은 화면이 글자로만 그리므로 따로 이스케이프할 것이 없다.
 export type ConsentTextSegment = { text: string; emphasis: boolean }
 
@@ -235,27 +227,6 @@ export function parseKakaoConsentDraft(
   } catch {
     return null
   }
-}
-
-// 이메일 가입 오류 판정. 회원별 재발송 간격 제한(이미 있는 미인증 계정에서만 생김)은 성공 안내와 같게 다룬다
-// — 계정이 있는지 드러내지 않기 위해서다. 프로젝트 전체 메일 한도('Email rate limit exceeded')는 계정이 만들어지지 않으므로 실패다.
-// 같은 오류 코드(over_email_send_rate_limit)를 쓰므로 문구로 가른다. 문구가 바뀌어 맞지 않으면 실패 쪽으로 떨어진다(안전한 쪽).
-export function isSignupResendIntervalError(message: string | null | undefined) {
-  return /you can only request this after/i.test(message ?? '')
-}
-
-export function describeSignupError(message: string | null | undefined) {
-  const text = message ?? ''
-  if (/rate limit/i.test(text)) {
-    return '지금은 가입 메일을 보낼 수 없습니다. 잠시 후 다시 시도해 주세요.'
-  }
-  if (/password/i.test(text)) {
-    return '비밀번호 조건을 확인해 주세요(6자 이상).'
-  }
-  if (/email/i.test(text) && /invalid/i.test(text)) {
-    return '이메일 주소를 확인해 주세요.'
-  }
-  return '회원가입에 실패했습니다. 잠시 후 다시 시도해 주세요.'
 }
 
 export function parseConsentSubmission(raw: unknown): ConsentSubmissionItem[] | null {
