@@ -215,16 +215,20 @@ export async function requestPayAppPayment(input: {
   vatAmount: number
   recvPhone: string
   openPayType: string
+  // 32번 회원권(계획 6-2): 금액 상한·복귀 경로를 넘길 수 있다. 넘기지 않으면(충전) 지금과 같다.
+  maxPrice?: number
+  returnPath?: string
 }) {
   const config = assertPayAppReady()
   const goodName = input.goodName.trim()
+  const maxPrice = input.maxPrice ?? MAX_POINT_CHARGE_AMOUNT
 
   if (
     !input.orderId ||
     !goodName ||
     !Number.isInteger(input.price) ||
     input.price < 1 ||
-    input.price > MAX_POINT_CHARGE_AMOUNT ||
+    input.price > maxPrice ||
     input.vatAmount !== Math.round(input.price / 11) ||
     !PHONE_PATTERN.test(input.recvPhone) ||
     !OPEN_PAY_TYPE_PATTERN.test(input.openPayType)
@@ -232,7 +236,7 @@ export async function requestPayAppPayment(input: {
     throw invalidInputError('request')
   }
 
-  const returnUrl = new URL('/api/payments/payapp/return', config.callbackOrigin)
+  const returnUrl = new URL(input.returnPath ?? '/api/payments/payapp/return', config.callbackOrigin)
   returnUrl.searchParams.set('orderId', input.orderId)
 
   // 회원 식별값(buyerid)·이메일은 보내지 않는다(개인정보 최소 제공).

@@ -35,7 +35,9 @@ test('숫자를 직접 적던 곳은 상수를 쓴다: 페이앱·카카오페�
     assert.doesNotMatch(read(path), /100_000|100000|100,000/, path)
   }
   assert.match(read(FILES.payapp), /import \{ MAX_POINT_CHARGE_AMOUNT \} from '@\/lib\/payment-constants'/)
-  assert.match(read(FILES.payapp), /input\.price > MAX_POINT_CHARGE_AMOUNT \|\|/)
+  // 32번 계획 6-2: 상한은 선택 인자 maxPrice 이고, 넘기지 않으면(충전) 이 상수다.
+  assert.match(read(FILES.payapp), /const maxPrice = input\.maxPrice \?\? MAX_POINT_CHARGE_AMOUNT\n/)
+  assert.match(read(FILES.payapp), /input\.price > maxPrice \|\|/)
   assert.match(read(FILES.kakaopay), /input\.totalAmount > MAX_POINT_CHARGE_AMOUNT \|\|/)
   assert.match(read(FILES.refundsRoute), /refundAmount: z\.number\(\)\.int\(\)\.min\(1\)\.max\(MAX_POINT_CHARGE_AMOUNT\)\.optional\(\)/)
   assert.match(read(FILES.orderRoute), /plan\.price > MAX_POINT_CHARGE_AMOUNT/)

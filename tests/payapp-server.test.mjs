@@ -279,6 +279,39 @@ test('invalid payment input is rejected before calling PayApp', () =>
   )
 )
 
+// 32번 계획 6-2·14-1 ⑫: 금액 상한·복귀 경로는 선택 인자. 넘기지 않으면 충전 기본값(한도 상수·충전 복귀 경로) 그대로다.
+test('payrequest keeps the point-charge defaults unless maxPrice or returnPath is passed', () =>
+  withEnv({}, () =>
+    withFetch(
+      () => textResponse('state=1&errorMessage=&mul_no=2000&payurl=https%3A%2F%2Fpayapp.kr%2Fabc'),
+      async (calls) => {
+        const max = paymentConstants.MAX_POINT_CHARGE_AMOUNT
+        const atMax = { price: max, vatAmount: Math.round(max / 11) }
+        const overMax = { price: max + 1, vatAmount: Math.round((max + 1) / 11) }
+
+        await payapp.requestPayAppPayment({ ...PAYMENT_INPUT, ...atMax })
+        await rejectsWith(payapp.requestPayAppPayment({ ...PAYMENT_INPUT, ...overMax }), { code: 'PAYAPP_INPUT_INVALID' })
+        assert.equal(calls.length, 1)
+        assert.equal(calls[0].body.get('returnurl'), 'https://www.example.com/api/payments/payapp/return?orderId=order-123')
+
+        await payapp.requestPayAppPayment({ ...PAYMENT_INPUT, ...overMax, maxPrice: max + 1, returnPath: '/api/market/passes/payapp/return' })
+        await rejectsWith(payapp.requestPayAppPayment({ ...PAYMENT_INPUT, maxPrice: PAYMENT_INPUT.price - 1 }), { code: 'PAYAPP_INPUT_INVALID' })
+        assert.equal(calls.length, 2)
+        assert.equal(calls[1].body.get('returnurl'), 'https://www.example.com/api/market/passes/payapp/return?orderId=order-123')
+        // 통보 주소는 인자와 상관없이 같다(Q22).
+        assert.equal(calls[1].body.get('feedbackurl'), 'https://www.example.com/api/payments/webhooks/payapp')
+      }
+    )
+  )
+)
+
+test('the point-charge order route does not pass maxPrice or returnPath', () => {
+  const route = readFileSync(new URL('../src/app/api/payments/payapp/orders/route.ts', import.meta.url), 'utf8')
+  const call = route.match(/await requestPayAppPayment\(\{[\s\S]*?\}\)/)
+  assert.ok(call)
+  assert.doesNotMatch(call[0], /maxPrice|returnPath/)
+})
+
 test('paycancel sends a full cancel with linkkey and optional ready mode', () =>
   withEnv({ PAYMENTS_ENABLED: 'false' }, () =>
     withFetch(
