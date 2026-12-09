@@ -183,6 +183,14 @@ export const PAYMENT_LINE_COLUMNS = [
   'amount', 'vat', 'supply_amount', 'paid_at', 'refunded_at', 'refund_origin', 'external_method',
 ] as const satisfies readonly (keyof PaymentLine)[]
 
+// 32번 회원권 구역(계획 11-6·5-9): report_market_pass_lines(M3) 줄 — 충전 줄과 같은 열 이름·순서에 과목 열을 끝에 더한 모양.
+// 충전 보고(report_charge_daily·report_payment_lines)와 숫자를 섞지 않는다(충전 카드·CSV 의 뜻이 바뀌지 않게).
+export interface MarketPassLine extends Omit<PaymentLine, 'line_kind'> {
+  line_kind: 'pass_payment' | 'pass_refund'
+  workspace_subject: string | null
+}
+export const MARKET_PASS_LINE_COLUMNS = [...PAYMENT_LINE_COLUMNS, 'workspace_subject'] as const satisfies readonly (keyof MarketPassLine)[]
+
 export interface CreditFlowLine {
   line: string
   category: string | null
@@ -205,13 +213,15 @@ export interface UsageValue { gross: UsageSection; refund: UsageSection; net: Us
 // ---------------------------------------------------------------------------------------------------------------
 // 이름표(DB 코드값 → 이름)
 // ---------------------------------------------------------------------------------------------------------------
-export const SALES_REPORT_KINDS = ['summary', 'payments', 'credits', 'usage'] as const
+export const SALES_REPORT_KINDS = ['summary', 'payments', 'credits', 'usage', 'passes'] as const
 export type SalesReportKind = (typeof SALES_REPORT_KINDS)[number]
 export const SALES_REPORT_KIND_LABELS: Record<SalesReportKind, string> = {
   summary: '결제 기준 요약',
   payments: '결제·환불 건별',
   credits: '크레딧 흐름',
   usage: '사용분 참고 금액',
+  // 32번: 회원권 결제·환불 건별(충전 파일과 따로)
+  passes: '회원권 결제·환불 건별',
 }
 export function isSalesReportKind(value: unknown): value is SalesReportKind {
   return typeof value === 'string' && (SALES_REPORT_KINDS as readonly string[]).includes(value)
@@ -252,6 +262,13 @@ export const CREDIT_CATEGORY_LABELS: Record<string, string> = {
 export const SUBJECT_LABELS: Record<string, string> = { korean: '국어', english: '영어' }
 export const PURCHASE_TYPE_LABELS: Record<string, string> = { subproduct: '개별 구매', bundle: '전체 구매', legacy_backfill: '옛 구매' }
 export const PAYMENT_LINE_KIND_LABELS: Record<string, string> = { payment: '결제', refund: '환불' }
+// 32번 회원권 줄 구분·환불 경위(market_pass_refund_requests.origin)
+export const MARKET_PASS_LINE_KIND_LABELS: Record<string, string> = { pass_payment: '회원권 결제', pass_refund: '회원권 환불' }
+export const MARKET_PASS_REFUND_ORIGIN_LABELS: Record<string, string> = {
+  member_request: '회원 요청',
+  external_cancel: '결제사 취소',
+  partial_cancel: '결제사 부분취소',
+}
 
 // 경고 한 줄 글(화면 띠·CSV 머리 줄). 숫자는 DB 값.
 export function describeChargeWarnings(warnings: ChargeWarnings): string[] {
@@ -318,6 +335,32 @@ export function sumPaymentLines(lines: PaymentLine[]): ChargeTotals {
         totals.manualRefundCount += 1
         totals.manualRefundAmount += line.amount
       }
+    }
+  }
+  return totals
+}
+
+// 32번 회원권 구역 합계(결제·환불·순매출 — 화면 카드와 CSV 작업 기록 totals). 충전 합계와 따로 센다.
+export interface MarketPassTotals {
+  paymentCount: number
+  paymentAmount: number
+  paymentVat: number
+  refundCount: number
+  refundAmount: number
+  refundVat: number
+}
+
+export function sumMarketPassLines(lines: MarketPassLine[]): MarketPassTotals {
+  const totals: MarketPassTotals = { paymentCount: 0, paymentAmount: 0, paymentVat: 0, refundCount: 0, refundAmount: 0, refundVat: 0 }
+  for (const line of lines) {
+    if (line.line_kind === 'pass_payment') {
+      totals.paymentCount += 1
+      totals.paymentAmount += line.amount
+      totals.paymentVat += line.vat
+    } else {
+      totals.refundCount += 1
+      totals.refundAmount += line.amount
+      totals.refundVat += line.vat
     }
   }
   return totals
@@ -466,6 +509,28 @@ export const PAYMENT_COLUMNS: CsvColumn<PaymentLine>[] = [
   { header: '처리 방식', type: 'text', value: (row) => (row.external_method ? labelOf(PAYMENT_EXTERNAL_METHOD_LABELS, row.external_method) : '') },
 ]
 
+// 32번 회원권 결제·환불 건별(열 허용 목록 MARKET_PASS_LINE_COLUMNS 칸만 — 회원 칸 없음)
+export const MARKET_PASS_COLUMNS: CsvColumn<MarketPassLine>[] = [
+  { header: '구분', type: 'text', value: (row) => labelOf(MARKET_PASS_LINE_KIND_LABELS, row.line_kind) },
+  { header: '주문번호', type: 'text', value: (row) => row.order_id },
+  { header: '결제요청번호', type: 'text', value: (row) => row.payment_request_id },
+  { header: '결제수단 코드', type: 'text', value: (row) => row.payment_method_code },
+  { header: '결제수단', type: 'text', value: (row) => row.payment_method_label },
+  { header: '상품', type: 'text', value: (row) => row.plan_name },
+  { header: '과목 코드', type: 'text', value: (row) => row.workspace_subject },
+  { header: '과목', type: 'text', value: (row) => (row.workspace_subject ? SUBJECT_LABELS[row.workspace_subject] ?? row.workspace_subject : '') },
+  { header: '주문 상태', type: 'text', value: (row) => (row.order_status ? labelOf(PAYMENT_ORDER_STATUS_LABELS, row.order_status) : '') },
+  { header: '금액(원)', type: 'integer', value: (row) => row.amount },
+  { header: '부가세(원)', type: 'integer', value: (row) => row.vat },
+  { header: '공급가액(원)', type: 'integer', value: (row) => row.supply_amount },
+  { header: '결제 시각', type: 'datetime', value: (row) => row.paid_at },
+  { header: '환불 시각', type: 'datetime', value: (row) => row.refunded_at },
+  { header: '환불 경위 코드', type: 'text', value: (row) => row.refund_origin },
+  { header: '환불 경위', type: 'text', value: (row) => (row.refund_origin ? labelOf(MARKET_PASS_REFUND_ORIGIN_LABELS, row.refund_origin) : '') },
+  { header: '처리 방식 코드', type: 'text', value: (row) => row.external_method },
+  { header: '처리 방식', type: 'text', value: (row) => (row.external_method ? labelOf(PAYMENT_EXTERNAL_METHOD_LABELS, row.external_method) : '') },
+]
+
 export interface CreditRow { line: string; category: string; subject: string; purchaseType: string; count: number | null; credits: number }
 
 export function buildCreditRows(flow: CreditFlow): CreditRow[] {
@@ -532,6 +597,7 @@ export function buildHeadLines(input: {
     payments: ['netNotice'],
     credits: ['creditNotice', 'withdrawalNotice', 'expiryNotice'],
     usage: ['usageNotice', 'withdrawalNotice'],
+    passes: ['netNotice'],
   }
   return [
     `${content.fileTitle} — ${SALES_REPORT_KIND_LABELS[kind]}`,

@@ -111,6 +111,8 @@ const PROFILE_QUERIES = {
   'src/lib/auth.ts | from:select | *': { client: 'session', use: 'self', reason: '본인 프로필' },
   'src/lib/auth.ts | from:select | is_admin': { client: 'session', use: 'self', count: 2, reason: '본인 관리자 여부' },
   'src/lib/credit-balance.ts | from:update | ': { client: 'session', use: 'self', reason: '본인(또는 넘겨받은 클라이언트) 잔액 캐시 갱신' },
+  // 32번 회원권 9절: 만료 전 알림 메일의 받는 주소(회원 본인에게 보내는 메일에만 쓰고 관리자 화면·응답에 싣지 않음)
+  'src/lib/market-pass-reminders-server.ts | from:select | email, withdrawn_at, is_admin': { client: 'service', use: 'not_shown', reason: '32번 만료 전 알림 메일 받는 주소(회원 본인에게 보내는 메일에만, 응답에 싣지 않음)' },
   'src/lib/market-refunds.ts | from:select | withdrawn_at': { client: 'service', use: 'no_contact', reason: '탈퇴 여부' },
   'src/lib/market-reviews-server.ts | from:select | id, email, role, display_tag': { client: 'service', use: 'public_name', reason: '공개 후기 목록의 표시 이름' },
   'src/lib/market-reviews-server.ts | from:select | id, email, display_tag': { client: 'service', use: 'recorded', via: [['src/app/api/admin/reviews/route.ts', 'reviews.list']], reason: '관리자 후기 목록 작성자' },

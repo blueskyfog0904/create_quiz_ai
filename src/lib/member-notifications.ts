@@ -22,6 +22,10 @@ export const MEMBER_NOTIFICATION_KIND_KEYS = [
   'chargeRefundRejected',
   'marketDownloadHoldExpiring',
   'marketDownloadAfterExpiring',
+  // 32번 9-1(연간 회원권): 값에 없어도 되는 종류. DB v_kinds 끝에 같은 순서로 더했다.
+  'marketPassExpiring',
+  'marketPassRefundCompleted',
+  'marketPassRefundRejected',
 ] as const
 
 export type MemberNotificationKind = (typeof MEMBER_NOTIFICATION_KIND_KEYS)[number]
@@ -29,12 +33,14 @@ export type MemberNotificationKind = (typeof MEMBER_NOTIFICATION_KIND_KEYS)[numb
 // 값에 없어도 되는 종류(28번 다운로드 기한 알림 — DB member_notification_texts_problem 의 v_optional 과 같은 목록).
 // 값에 없으면 보내지 않고 관리자 화면에도 나오지 않는다(시행 스크립트가 넣고 끄기 스크립트가 지운다). 있으면 다른 종류와 같은 검사를 받는다.
 // 28번 전 코드는 종류 키가 하나라도 더 있으면 문구 전체를 읽지 못하므로, 이 종류들은 28번 코드가 배포된 뒤에만 값에 넣는다.
-export const MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS = ['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring'] as const
+// 32번 회원권 세 종류도 같은 방식(코드 2차 배포 뒤 시행 스크립트로만 값에 넣는다 — 계획 9-1).
+export const MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS = ['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring',
+  'marketPassExpiring', 'marketPassRefundCompleted', 'marketPassRefundRejected'] as const
 export type MemberNotificationOptionalKind = (typeof MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS)[number]
 const isOptionalKind = (kind: string): kind is MemberNotificationOptionalKind =>
   (MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS as readonly string[]).includes(kind)
 
-export const MEMBER_NOTIFICATION_PLACEHOLDERS = ['{금액}', '{문의제목}', '{분류}', '{수량}', '{내용}', '{사유}', '{기한}', '{건수}'] as const
+export const MEMBER_NOTIFICATION_PLACEHOLDERS = ['{금액}', '{문의제목}', '{분류}', '{수량}', '{내용}', '{사유}', '{기한}', '{건수}', '{과목}', '{남은일수}'] as const
 export type MemberNotificationPlaceholder = (typeof MEMBER_NOTIFICATION_PLACEHOLDERS)[number]
 
 export interface MemberNotificationKindSpec {
@@ -111,6 +117,20 @@ export const MEMBER_NOTIFICATION_KINDS: Record<MemberNotificationKind, MemberNot
   marketDownloadAfterExpiring: {
     label: '다운로드 기한 임박(받은 뒤)', when: '받지 않은 자료가 남아 있는 구매의 다시 받는 기한이 가까워졌을 때(예약 실행이 기한마다 한 번, 다 받은 구매에는 보내지 않음)', screen: '자료 보관함',
     type: 'info', link: '/library', placeholders: ['{기한}', '{건수}'], required: [], canDisable: true,
+  },
+  // 32번 9-1: {과목} 은 회원권 과목 이름(상품 행 subject_label), {기한} 은 이어진 만료일, {남은일수} 는 만료까지 남은 날 수(설정 알림 일수 — 종류 이름에 숫자를 박지 않는다)
+  marketPassExpiring: {
+    label: '회원권 만료 임박', when: '연간 회원권 기간이 끝나기 전 설정한 일수(예약 실행이 만료일·일수마다 한 번)', screen: '회원권',
+    type: 'info', link: '/mypage/passes', placeholders: ['{과목}', '{기한}', '{남은일수}'], required: [], canDisable: true,
+  },
+  marketPassRefundCompleted: {
+    label: '회원권 환불 완료', when: '회원권 환불(대표 처리·수동 완료·결제사 취소 포함)이 처음 완료되었을 때', screen: '회원권',
+    type: 'success', link: '/mypage/passes', placeholders: ['{과목}', '{금액}'], required: [], canDisable: true,
+  },
+  // 8판 Q36 b: 대표 [거절] — 충전·마켓 거절과 같은 규칙({사유} 필수·끌 수 없음, DB v_locked)
+  marketPassRefundRejected: {
+    label: '회원권 환불 요청 거절', when: '대표가 회원권 환불 요청을 거절했을 때', screen: '회원권',
+    type: 'info', link: '/mypage/passes', placeholders: ['{과목}', '{사유}'], required: ['{사유}'], canDisable: false,
   },
 }
 

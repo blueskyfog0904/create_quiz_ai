@@ -50,6 +50,8 @@ const MarketItemUpdateSchema = z.object({
   status: z.enum(['draft', 'published', 'hidden', 'archived']).optional(),
   draftSource: z.enum(['manual', 'auto_upload']).optional(),
   isActive: z.boolean().optional(),
+  // 32번 8-4: '회원권 제외'. undefined = 변경 없음(편집 화면은 바꾼 경우에만 보낸다)
+  passExcluded: z.boolean().optional(),
 })
 
 interface RouteContext {
@@ -167,6 +169,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       status: parsed.data.status,
       draft_source: parsed.data.draftSource,
       is_active: parsed.data.isActive,
+      pass_excluded: parsed.data.passExcluded,
       updated_by: user.id,
     })
 
@@ -209,6 +212,23 @@ export async function PATCH(request: Request, { params }: RouteContext) {
           title: currentItem.title,
           before: Object.fromEntries(priceKeys.map((key) => [key, currentItem[key]])),
           after: Object.fromEntries(priceKeys.map((key) => [key, item[key]])),
+        },
+      })
+    }
+
+    // 32번 8-4·5-8: '회원권 제외'가 바뀐 저장만 작업 기록에 남긴다(앱 기록 — 그 순간부터 회원권으로 받을 수 없다/있다).
+    const passExcludedBefore = currentItem.pass_excluded === true
+    if (parsed.data.passExcluded !== undefined && item && (item.pass_excluded === true) !== passExcludedBefore) {
+      await recordAdminAudit({
+        actorId: user.id,
+        action: 'market_pass_item_exclusion_change',
+        targetType: 'market_item',
+        targetId: id,
+        details: {
+          title: currentItem.title,
+          workspace_subject: currentItem.workspace_subject,
+          before: { pass_excluded: passExcludedBefore },
+          after: { pass_excluded: item.pass_excluded === true },
         },
       })
     }

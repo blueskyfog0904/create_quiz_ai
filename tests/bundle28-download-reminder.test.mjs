@@ -18,6 +18,9 @@ const SERVER_SOURCE = read('src/lib/market-download-reminders-server.ts')
 const ROUTE_PATH = 'src/app/api/cron/market/download-reminders/route.ts'
 const ROUTE_SOURCE = read(ROUTE_PATH)
 const KINDS = ['marketDownloadHoldExpiring', 'marketDownloadAfterExpiring']
+// 32번(연간 회원권)이 28번 두 종류 뒤에 더한 세 종류 — 32번 재정의(M2)가 가지며 tests/market-pass-notification-kinds.test.mjs 가 대조한다
+const PASS_KINDS = ['marketPassExpiring', 'marketPassRefundCompleted', 'marketPassRefundRejected']
+const withoutPassKinds = (list) => list.filter((kind) => !PASS_KINDS.includes(kind))
 const JOB = 'market-download-reminder-daily'
 
 const fnText = (source, name) => {
@@ -40,8 +43,8 @@ const textsWithReminders = () => {
 
 // ─── 알림 종류(코드 = DB 함수) ──────────────────────────────────────────────────────────────────────────
 test('알림 종류: 끝의 두 종류가 다운로드 기한 알림이고 값에 없어도 된다(끌 수 있음, 자료 보관함으로 연결)', () => {
-  assert.deepEqual(rules.MEMBER_NOTIFICATION_KIND_KEYS.slice(-2), KINDS)
-  assert.deepEqual([...rules.MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS], KINDS)
+  assert.deepEqual(withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS).slice(-2), KINDS)
+  assert.deepEqual(withoutPassKinds(rules.MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS), KINDS)
   for (const kind of KINDS) {
     const spec = rules.MEMBER_NOTIFICATION_KINDS[kind]
     assert.equal(spec.canDisable, true, kind)
@@ -58,11 +61,11 @@ test('알림 종류: 끝의 두 종류가 다운로드 기한 알림이고 값�
 test('DB 검사 함수(28번 재정의)의 종류 목록·순서 = 코드, 16번 정의에서 [28번] 표시한 세 곳만 다르다', () => {
   const next = fnText(MIGRATION, 'member_notification_texts_problem')
   const base = fnText(BUNDLE16, 'member_notification_texts_problem')
-  assert.deepEqual(sqlArrayItems(next.match(/v_kinds text\[\] := ARRAY\[([\s\S]*?)\];/)[1]), [...rules.MEMBER_NOTIFICATION_KIND_KEYS])
-  assert.deepEqual(sqlArrayItems(next.match(/v_optional text\[\] := ARRAY\[([\s\S]*?)\];/)[1]), [...rules.MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS])
+  assert.deepEqual(sqlArrayItems(next.match(/v_kinds text\[\] := ARRAY\[([\s\S]*?)\];/)[1]), withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS))
+  assert.deepEqual(sqlArrayItems(next.match(/v_optional text\[\] := ARRAY\[([\s\S]*?)\];/)[1]), withoutPassKinds(rules.MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS))
   // 16번 파일(이미 적용된 마이그레이션 — 고치지 않는다)의 목록은 값에 꼭 있어야 하는 종류와 같다
   assert.deepEqual(sqlArrayItems(base.match(/v_kinds text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),
-    rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !KINDS.includes(kind)))
+    withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS).filter((kind) => !KINDS.includes(kind)))
   // 28번 표시를 되돌리면 16번 정의와 글자 그대로 같다(다른 검사는 하나도 바뀌지 않았다)
   const reverted = next
     .replace(". [28번] 끝의 두 종류를 더했다.", '')
@@ -96,8 +99,8 @@ test('구조 검사: 두 종류는 없어도·하나만 있어도·둘 다 있�
   // 저장할 때 다듬기: 없는 종류를 더하지 않고, 있는 종류는 그대로 둔다
   assert.deepEqual(Object.keys(rules.normalizeMemberNotificationTexts(seed).kinds), Object.keys(seed.kinds))
   assert.deepEqual(rules.normalizeMemberNotificationTexts(both).kinds.marketDownloadAfterExpiring, item)
-  assert.deepEqual(rules.memberNotificationKindsIn(seed), rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !KINDS.includes(kind)))
-  assert.deepEqual(rules.memberNotificationKindsIn(both), [...rules.MEMBER_NOTIFICATION_KIND_KEYS])
+  assert.deepEqual(rules.memberNotificationKindsIn(seed), withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS).filter((kind) => !KINDS.includes(kind)))
+  assert.deepEqual(rules.memberNotificationKindsIn(both), withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS))
 })
 
 test('문구가 없으면 보내지 않는다: 값에 없는 종류는 꺼진 것과 같고, 꺼 두면 보내지 않는다', async () => {

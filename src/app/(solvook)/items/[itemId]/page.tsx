@@ -6,8 +6,10 @@ import {
   getPublishedMarketItemById,
   listCompletedMarketPurchasesForItem,
   listMarketItemFiles,
+  listMarketPassDownloadFilesForItem,
   listMarketSubproductDownloadFilesForUser,
   listMarketSubproductPublicSummaries,
+  type MarketSubproductDownloadFile,
 } from '@/lib/market-items-server'
 import { countActiveMarketItemSamplePages } from '@/lib/market-sample-pages-server'
 import { getCachedCategoryTree } from '@/lib/market-category-tree-cache'
@@ -17,6 +19,8 @@ import { buildMarketPurchaseInfo } from '@/lib/market-purchase-info'
 import { getSiteFooterContent } from '@/lib/footer-content-server'
 import { getMarketItemDisplay } from '@/lib/market-item-options-server'
 import { MarketMaterialDetail } from '@/app/preview/solvook-concept/_components/detail/market-material-detail'
+import { getMarketPassCatalog, getMarketPassStatus, readMarketPassContent } from '@/lib/market-pass-server'
+import { buildMarketPassItemDetailView } from '@/lib/market-pass-item-detail'
 
 interface MarketItemDetailPageProps {
   params: Promise<{
@@ -25,7 +29,17 @@ interface MarketItemDetailPageProps {
   searchParams: Promise<{
     subject?: string | string[]
     reviewSort?: string | string[]
+    // 32번 8-1: 다운로드 route 의 회원권 막힘 303 이동 값(허용 목록 밖 값은 무시)
+    passBlock?: string | string[]
   }>
+}
+
+// 32번 10-4: 회원권 값은 부가 정보다 — 읽지 못하면(DB 함수 오류 등) null 로 두고 지금 상세를 그대로 그린다.
+function readPassValue<T>(label: string, promise: Promise<T>): Promise<T | null> {
+  return promise.catch((error) => {
+    console.error(`[item-detail] 회원권 ${label} 읽기 실패`, error instanceof Error ? error.message : error)
+    return null
+  })
 }
 
 function firstValue(value: string | string[] | undefined) {
@@ -66,6 +80,13 @@ export default async function MarketItemDetailPage({
     return null
   })
 
+  // 32번 10-4: 로그인 회원은 본인 회원권 상태, 비로그인은 판매 안내용 공개 목록(아래 조회와 함께 돈다)
+  const passValuesPromise = Promise.all([
+    userId ? readPassValue('상태', getMarketPassStatus(userId)) : Promise.resolve(null),
+    userId ? Promise.resolve(null) : readPassValue('상품 목록', getMarketPassCatalog()),
+    readMarketPassContent(),
+  ])
+
   // item 조회가 workspace_subject = subject 로 필터되므로,
   // 나머지 조회를 subject 기준으로 함께 병렬 실행해도 결과가 동일하다.
   const [
@@ -103,6 +124,24 @@ export default async function MarketItemDetailPage({
     return redirectToItemSubject(itemId)
   }
   const display = await displayPromise
+  const [passStatus, passCatalog, passContent] = await passValuesPromise
+  let passView = buildMarketPassItemDetailView({
+    item,
+    status: passStatus,
+    catalog: passCatalog,
+    content: passContent,
+    passBlock: firstValue(resolvedSearchParams.passBlock),
+  })
+  // 회원권 유효 + 대상 상품이면 [회원권으로 받기] 파일 목록을 읽는다. 읽지 못하면 지금 구매 화면으로 둔다.
+  let passFiles: MarketSubproductDownloadFile[] = []
+  if (passView.covered) {
+    const files = await readPassValue('파일 목록', listMarketPassDownloadFilesForItem(itemId, subject))
+    if (files) {
+      passFiles = files
+    } else {
+      passView = { ...passView, covered: false, notices: passView.notices.filter((notice) => notice.kind === 'passBlock') }
+    }
+  }
   if (!display && bundleOption && !bundleOption.label.trim()) {
     console.error('[item-detail] 전체구매 표시명과 기본 제목이 모두 없어 상품 제목을 씀', itemId)
   }
@@ -123,6 +162,8 @@ export default async function MarketItemDetailPage({
       purchasePolicy={purchasePolicy}
       purchaseInfo={buildMarketPurchaseInfo(footerContent)}
       display={display}
+      passView={passView}
+      passFiles={passFiles}
     />
   )
 }

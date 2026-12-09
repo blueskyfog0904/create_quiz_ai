@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { createHash } from 'node:crypto'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   PayAppError,
   verifyPayAppFeedback,
@@ -8,6 +9,16 @@ import {
 } from '@/lib/payapp-server'
 import type { createPaymentAdminClient } from '@/lib/payment-orders-server'
 import { sendMemberNotification, type MemberNotificationRequest } from '@/lib/member-notifications-server'
+import {
+  applyMarketPassFeedback,
+  isMarketPassOrderId,
+  MARKET_PASS_CANCELLATION_RESULTS,
+  MARKET_PASS_FEEDBACK_COMPLETED_RESULTS,
+  notifyMarketPassRefundFinalized,
+  processMarketPassCancellation,
+  withMarketPassAlertSuffix,
+  type MarketPassFeedbackResult,
+} from '@/lib/market-pass-webhook-server'
 import type { Database, Json } from '@/types/supabase'
 
 type PaymentAdminClient = ReturnType<typeof createPaymentAdminClient>
@@ -293,6 +304,156 @@ export function cancellationFollowUps(
   return { alerts, userNotification }
 }
 
+// 검증 실패·주문 없음 통보의 공통 경보 분기(충전·회원권이 같이 쓴다 — 계획 6-4). 회원권 경보는 문구 끝을 고정한다(11-7).
+async function replyIgnoredFeedback(
+  admin: PaymentAdminClient,
+  transmissionId: string,
+  feedback: PayAppFeedback,
+  followUps: FollowUps,
+  result: PayAppRpcResult,
+  marketPass = false,
+  forceCritical = false
+): Promise<PayAppWebhookReply> {
+  const orderNotFound = result.result === 'order_not_found'
+  // 취소 계열(승인취소·부분취소)을 처리하지 못하면 PG 환불 뒤 크레딧이 남을 수 있다. 바로 보게 한다.
+  const cancelFamily = feedback.payState === 9 || feedback.payState === 64 ||
+    feedback.payState === 70 || feedback.payState === 71
+  const message = orderNotFound
+    ? '주문을 찾을 수 없는 페이앱 통보를 받았습니다.'
+    : `페이앱 통보 검증에 실패했습니다: ${result.reason ?? '사유 없음'}`
+  followUps.alerts.push({
+    code: orderNotFound
+      ? 'PAYAPP_FEEDBACK_ORDER_NOT_FOUND'
+      : result.reason ?? 'PAYAPP_FEEDBACK_IGNORED',
+    severity: cancelFamily || forceCritical ? 'critical' : 'warning',
+    message: marketPass ? withMarketPassAlertSuffix(message) : message,
+    details: { ...eventDetails(feedback, result), price: feedback.price },
+    // 결제완료인데 주문이 없으면 돈만 받은 상태일 수 있다.
+    notifyAdmins: cancelFamily || !orderNotFound || feedback.payState === 4,
+  })
+  await markEvent(admin, transmissionId, 'ignored', result.reason ?? result.result)
+  await runFollowUps(admin, followUps)
+  return SUCCESS
+}
+
+function marketPassAlerts(alerts: Alert[]): Alert[] {
+  return alerts.map((alert) => ({ ...alert, message: withMarketPassAlertSuffix(alert.message) }))
+}
+
+// 32번 회원권 통보(계획 6-4·5-2 결과 표가 정본). 충전 경로와 같은 이벤트 표·경보·후속 처리를 쓰되,
+// 충전 회원 알림(chargeCompleted·chargeRefundProviderFinalized)은 만들지 않는다.
+// notFoundFallsThrough: 충전 주문을 못 찾은 통보를 회원권 표에서 다시 찾는 경우. 회원권 주문도 없으면 null 을 돌려
+// 부르는 쪽이 지금 분기(사이트 밖 무시·주문 없음 경보)를 그대로 타게 한다.
+async function handleMarketPassFeedback(input: {
+  admin: PaymentAdminClient
+  feedback: PayAppFeedback
+  transmissionId: string
+  followUps: FollowUps
+  firstDelivery: boolean
+  notFoundFallsThrough: boolean
+}): Promise<PayAppWebhookReply | null> {
+  const { admin, feedback, transmissionId, followUps, firstDelivery } = input
+  const passAdmin = admin as unknown as SupabaseClient
+
+  const { data, error } = await applyMarketPassFeedback(passAdmin, feedback)
+  if (error) {
+    // 충전 apply 실패와 같다: 재통보를 첫 처리로 보도록 APPLY: 로 남기고 503.
+    await markEvent(admin, transmissionId, 'failed', `APPLY:${error.code ?? 'FAILED'}`)
+    // 문구 끝 고정은 var1 이 회원권 주문번호일 때만 — 충전 주문을 못 찾아 다시 찾는 통보는 사이트 밖 결제일 수 있다.
+    const message = '페이앱 통보를 기록하지 못했습니다. 재통보가 끝나도 실패하면 페이앱 관리자 내역과 대조하세요.'
+    followUps.alerts.push({
+      code: 'PAYAPP_FEEDBACK_APPLY_FAILED',
+      severity: 'critical',
+      message: isMarketPassOrderId(feedback.orderId) ? withMarketPassAlertSuffix(message) : message,
+      details: { ...eventDetails(feedback), price: feedback.price, error_code: error.code ?? null },
+      notifyAdmins: true,
+    })
+    await runFollowUps(admin, followUps)
+    return RETRY
+  }
+
+  const result = (data ?? {}) as MarketPassFeedbackResult
+  if (result.result === 'order_not_found' && input.notFoundFallsThrough) return null
+
+  if (result.result === 'cancel_marker_recorded' && result.payment_order_id) {
+    // 표식은 이미 커밋됐다. reference_mismatch:true(관리자 결제 확인 주문에 붙은 취소 — 5-2 B1)여도
+    // 결과의 payment_order_id 로 그대로 처리한다(계획 6-4 약속 ③).
+    const repeatedPartialCancel = firstDelivery &&
+      result.marker === 'partial_cancel' &&
+      result.already_recorded === true
+    followUps.alerts.push(...marketPassAlerts(markerAlerts(feedback, result, repeatedPartialCancel)))
+
+    const refundResults: MarketPassFeedbackResult[] = []
+    const sendRefundNotices = async () => {
+      for (const refund of refundResults) await notifyMarketPassRefundFinalized(passAdmin, refund)
+    }
+    for (let call = 0; call < 2; call += 1) {
+      const { data: processed, error: processError } = await processMarketPassCancellation(passAdmin, result.payment_order_id)
+
+      if (processError) {
+        await markEvent(admin, transmissionId, 'failed', `PROCESS:${processError.code ?? 'FAILED'}`)
+        await runFollowUps(admin, followUps)
+        await sendRefundNotices()
+        return RETRY
+      }
+
+      // 취소 처리 경보는 DB 함수가 같은 거래에 남겼다(회원권 문구). 처리기는 결과 이름 확인과 환불 완료 알림만 한다.
+      const processedResult = (processed ?? {}) as MarketPassFeedbackResult
+      if (!processedResult.result || !MARKET_PASS_CANCELLATION_RESULTS.has(processedResult.result)) {
+        followUps.alerts.push({
+          code: 'PAYAPP_FEEDBACK_RESULT_UNKNOWN',
+          severity: 'critical',
+          message: withMarketPassAlertSuffix('페이앱 통보 처리 결과를 해석하지 못했습니다.'),
+          details: { ...eventDetails(feedback, processedResult), result: processedResult.result ?? null },
+        })
+        await markEvent(admin, transmissionId, 'failed', 'RESULT_UNKNOWN')
+        await runFollowUps(admin, followUps)
+        await sendRefundNotices()
+        return RETRY
+      }
+      refundResults.push(processedResult)
+
+      if (!processedResult.marker || processedResult.marker === result.marker) break
+    }
+
+    await markEvent(admin, transmissionId, 'completed')
+    await runFollowUps(admin, followUps)
+    await sendRefundNotices()
+    return SUCCESS
+  }
+
+  if (result.result === 'ignored' || result.result === 'order_not_found') {
+    // DB 가 회원을 찾는 키 없이 경보를 이미 남긴 결과는 공통 경보 분기를 건너뛴다(계획 6-4 약속 ①) —
+    // 공통 분기는 통보 원문에서 mul_no·order_id 를 다시 채워 그 회원의 탈퇴를 막는 두 번째 경보를 만든다.
+    if (result.alert_recorded === true) {
+      await markEvent(admin, transmissionId, 'ignored', result.reason ?? result.result)
+      await runFollowUps(admin, followUps)
+      return SUCCESS
+    }
+    // 두 표 모두에 있는 결제요청번호(mul_no 중복)는 결제 상태와 상관없이 critical(계획 5-2·6-9).
+    return replyIgnoredFeedback(admin, transmissionId, feedback, followUps, result, true,
+      result.reason === 'PASS_MUL_NO_DUPLICATED')
+  }
+
+  if (result.result && MARKET_PASS_FEEDBACK_COMPLETED_RESULTS.has(result.result)) {
+    // 결제 금액 충돌·결제수단 불일치 경보만 쓰고 충전 회원 알림(chargeCompleted)은 버린다. 결제 완료 알림은 없다(결과 화면이 보여 줌).
+    followUps.alerts.push(...marketPassAlerts(feedbackFollowUps(feedback, result).alerts))
+    await markEvent(admin, transmissionId, 'completed', result.fulfillment_error_state ?? null)
+    await runFollowUps(admin, followUps)
+    return SUCCESS
+  }
+
+  followUps.alerts.push({
+    code: 'PAYAPP_FEEDBACK_RESULT_UNKNOWN',
+    severity: 'critical',
+    message: withMarketPassAlertSuffix('페이앱 통보 처리 결과를 해석하지 못했습니다.'),
+    details: { ...eventDetails(feedback, result), result: result.result ?? null },
+  })
+  await markEvent(admin, transmissionId, 'failed', 'RESULT_UNKNOWN')
+  await runFollowUps(admin, followUps)
+  return RETRY
+}
+
 export async function handlePayAppFeedback(
   body: string,
   admin: PaymentAdminClient
@@ -373,6 +534,15 @@ export async function handlePayAppFeedback(
       (existing.last_error_code ?? '').startsWith('APPLY:')
   }
 
+  // 32번: 회원권 주문번호(var1 PAYAPP_PASS_)는 충전 함수를 부르지 않고 회원권 경로로 바로 보낸다
+  // (충전 함수가 order_not_found 경보를 남기지 않게 — 계획 6-4 ①).
+  if (isMarketPassOrderId(feedback.orderId)) {
+    const passReply = await handleMarketPassFeedback({
+      admin, feedback, transmissionId, followUps, firstDelivery, notFoundFallsThrough: false,
+    })
+    if (passReply) return passReply
+  }
+
   // 생성 타입은 null 인자를 표현하지 못하지만 RPC는 NULL을 받는다.
   const { data, error } = await admin.rpc('apply_payapp_feedback', {
     p_userid: feedback.userId,
@@ -436,6 +606,15 @@ export async function handlePayAppFeedback(
     return SUCCESS
   }
 
+  // 32번: 충전 주문이 없으면 결제요청번호(부분취소는 원 결제요청번호)로 회원권 주문을 찾는다.
+  // 사이트 밖 무시·주문 없음 경보 분기보다 앞이어야 한다(계획 6-4 ②, 계약 시험 ⑤). 못 찾으면 아래 분기를 그대로 탄다.
+  if (result.result === 'order_not_found') {
+    const passReply = await handleMarketPassFeedback({
+      admin, feedback, transmissionId, followUps, firstDelivery, notFoundFallsThrough: true,
+    })
+    if (passReply) return passReply
+  }
+
   // 페이앱 계정을 사이트 밖 판매에도 쓴다. 사이트 주문은 항상 var1(주문번호)을 보내므로,
   // var1이 없고 결제요청번호로도 주문을 찾지 못한 통보는 사이트 밖 결제로 보고 경보 없이 기록만 남긴다.
   // 부분취소(70·71)는 원 결제요청번호로 찾으므로, 그 번호가 없으면 찾을 단서가 없었던 것이라 경보 경로로 보낸다.
@@ -447,25 +626,7 @@ export async function handlePayAppFeedback(
   }
 
   if (result.result === 'ignored' || result.result === 'order_not_found') {
-    const orderNotFound = result.result === 'order_not_found'
-    // 취소 계열(승인취소·부분취소)을 처리하지 못하면 PG 환불 뒤 크레딧이 남을 수 있다. 바로 보게 한다.
-    const cancelFamily = feedback.payState === 9 || feedback.payState === 64 ||
-      feedback.payState === 70 || feedback.payState === 71
-    followUps.alerts.push({
-      code: orderNotFound
-        ? 'PAYAPP_FEEDBACK_ORDER_NOT_FOUND'
-        : result.reason ?? 'PAYAPP_FEEDBACK_IGNORED',
-      severity: cancelFamily ? 'critical' : 'warning',
-      message: orderNotFound
-        ? '주문을 찾을 수 없는 페이앱 통보를 받았습니다.'
-        : `페이앱 통보 검증에 실패했습니다: ${result.reason ?? '사유 없음'}`,
-      details: { ...eventDetails(feedback, result), price: feedback.price },
-      // 결제완료인데 주문이 없으면 돈만 받은 상태일 수 있다.
-      notifyAdmins: cancelFamily || !orderNotFound || feedback.payState === 4,
-    })
-    await markEvent(admin, transmissionId, 'ignored', result.reason ?? result.result)
-    await runFollowUps(admin, followUps)
-    return SUCCESS
+    return replyIgnoredFeedback(admin, transmissionId, feedback, followUps, result)
   }
 
   if (result.result && COMPLETED_FEEDBACK_RESULTS.has(result.result)) {

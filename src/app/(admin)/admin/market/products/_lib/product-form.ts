@@ -72,6 +72,8 @@ function buildEmptyForm(): MarketItemFormState {
     status: 'published',
     draftSource: 'manual',
     isActive: true,
+    passExcluded: false,
+    savedPassExcluded: false,
   }
 }
 
@@ -97,6 +99,9 @@ function buildEditForm(item: MarketItem): MarketItemFormState {
     status: item.status as MarketItemFormState['status'],
     draftSource: item.draft_source === 'auto_upload' ? 'auto_upload' : 'manual',
     isActive: item.is_active,
+    // 32번: DB 적용 전 상품 행에는 열이 없다(= 제외 아님)
+    passExcluded: item.pass_excluded === true,
+    savedPassExcluded: item.pass_excluded === true,
   }
 }
 

@@ -401,6 +401,8 @@ export function useProductForm(ctx: MarketProductsState) {
     draftSource,
     isActive: form.isActive,
     ...(categoryItemId !== savedCategoryItemId ? { categoryItemId } : {}),
+    // 32번 8-4: '회원권 제외'는 바꾼 경우에만 보낸다(그대로면 열을 쓰지 않음 — 서버 작업 기록도 바뀐 경우에만)
+    ...(form.passExcluded !== form.savedPassExcluded ? { passExcluded: form.passExcluded } : {}),
   })
 
   const persistForm = async (

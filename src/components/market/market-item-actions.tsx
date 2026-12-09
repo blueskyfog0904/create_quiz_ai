@@ -60,6 +60,18 @@ interface MarketItemActionsProps {
   display: MarketItemDetailDisplay | null
   // 전체구매 표시명과 설정이 함께 없을 때 제목 자리에 쓰는 상품 제목(체크박스 이름이 비지 않게)
   itemTitle: string
+  // 32번 10-4: 회원권이 유효하고 이 상품이 대상일 때만 준다(서버가 DB 상태로 정함). 있으면 체크박스·가격·전체구매·장바구니 대신
+  // 파일별 [회원권으로 받기]. 없으면(null) 지금 화면 그대로.
+  pass?: MarketItemPassDownloads | null
+}
+
+export interface MarketItemPassDownloads {
+  // 버튼 글(DB itemDetail.passDownloadLabel). 없으면 파일 이름표만.
+  downloadLabel: string | null
+  // 개별 구매로 받는 파일 옆 한 줄(DB itemDetail.ownedFileNotice)
+  ownedFileNotice: string | null
+  // 회원권 대상 파일(listMarketPassDownloadFilesForItem)
+  files: MarketSubproductDownloadFile[]
 }
 
 type OptionState = 'instant' | 'owned' | 'included' | 'available' | 'unavailable'
@@ -345,6 +357,7 @@ export default function MarketItemActions({
   purchasePolicy,
   display,
   itemTitle,
+  pass = null,
 }: MarketItemActionsProps) {
   const { redirectToLogin } = useLoginRedirect()
   const searchParams = useSearchParams()
@@ -777,6 +790,76 @@ export default function MarketItemActions({
         <MarketDownloadPeriodLines lines={periodLines} onInk={onInk} className="mt-1.5 text-right" />
         </>
       )
+    }
+
+    // 32번 10-4: 회원권 유효 + 대상 상품. 개별 권한으로 지금 받을 수 있는 파일은 지금처럼(개별 주문 기록·28번 처음 받기 확인 창),
+    // 개별 권한이 막힌 파일(환불 심사 중·기한 종료)과 사지 않은 파일은 [회원권으로 받기](같은 다운로드 주소 — 확인 창 없음, route 가 회원권으로 판정).
+    const renderPassDownloads = (activePass: MarketItemPassDownloads) => {
+      const ownedReady = downloadFiles.filter((file) => !isMarketDownloadFileBlocked(file))
+      const ownedReadyIds = new Set(ownedReady.map((file) => file.id))
+      const visibleFiles = dedupeQuestionPdfFiles([
+        ...activePass.files.map((file) => ownedReady.find((owned) => owned.id === file.id) ?? file),
+        ...ownedReady.filter((file) => !activePass.files.some((passFile) => passFile.id === file.id)),
+      ])
+      const groups: { subproductId: string; title: string; owned: MarketSubproductDownloadFile[]; viaPass: MarketSubproductDownloadFile[] }[] = []
+      for (const file of visibleFiles) {
+        let group = groups.find((entry) => entry.subproductId === file.subproductId)
+        if (!group) {
+          group = { subproductId: file.subproductId, title: file.subproductTitle, owned: [], viaPass: [] }
+          groups.push(group)
+        }
+        if (ownedReadyIds.has(file.id)) {
+          group.owned.push(file)
+        } else {
+          group.viaPass.push(file)
+        }
+      }
+      if (groups.length === 0) {
+        return renderDownloadButtons([])
+      }
+
+      return (
+        <ul className="divide-y divide-[var(--studio-border)] overflow-hidden rounded-[var(--studio-radius-card)] border border-[var(--studio-border)]">
+          {groups.map((group) => {
+            const passLabels = getMarketDownloadButtonLabels(group.viaPass)
+            return (
+              <li key={group.subproductId} className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+                <span className="min-w-0 grow basis-56 break-keep text-sm font-bold text-[var(--studio-ink)]">{group.title}</span>
+                <div className="w-full space-y-2 sm:w-auto">
+                  {group.owned.length > 0 ? (
+                    <div>
+                      {renderDownloadButtons(group.owned)}
+                      {activePass.ownedFileNotice ? (
+                        <p className="mt-1 break-keep text-right text-xs leading-5 text-[var(--studio-muted)]">{activePass.ownedFileNotice}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {group.viaPass.length > 0 ? (
+                    <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                      {group.viaPass.map((file) => {
+                        const fileLabel = passLabels.get(file.id) ?? ''
+                        const buttonLabel = activePass.downloadLabel ? `${activePass.downloadLabel} · ${fileLabel}` : fileLabel
+                        return (
+                          <Button key={file.id} asChild className={MARKET_DOWNLOAD_BUTTON_CLASS}>
+                            <a href={buildV2DownloadUrl(itemId, file.id)} aria-label={buttonLabel}>
+                              <FileTypeDocIcon code={file.fileTypeCode} />
+                              {buttonLabel}
+                            </a>
+                          </Button>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )
+    }
+
+    if (pass) {
+      return renderPassDownloads(pass)
     }
 
     const bundleKey = bundleOption ? `bundle:${bundleOption.id}` : null

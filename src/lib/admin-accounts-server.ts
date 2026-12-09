@@ -9,7 +9,7 @@ import {
 } from '@/lib/admin-accounts-shared'
 import { ADMIN_PERMISSIONS, ADMIN_PERMISSION_KEYS, validateAdminPermissionGrants, type AdminPermissionKey } from '@/lib/admin-permissions'
 import { createAdminClient } from '@/lib/supabase/bypass'
-import { createClient as createSupabaseClient } from '@supabase/supabase-js'
+import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js'
 import { TURNSTILE_MESSAGES, isCaptchaError } from '@/lib/turnstile'
 import type { Json } from '@/types/supabase'
 
@@ -210,13 +210,19 @@ export async function deleteAdminAccount({ userId, actorId }: { userId: string; 
 
   // 삭제를 막는 NOT NULL·비연쇄 FK(문의/결제 이력)는 어떤 변형도 하기 전에 먼저 거부한다.
   // (원격 스키마 실측: support_tickets.user_id NO ACTION, checkout_attempts/payment_orders.user_id RESTRICT)
-  const blockingSources: Array<{ table: 'support_tickets' | 'checkout_attempts' | 'payment_orders'; label: string }> = [
+  // 32번 회원권(계획 7-7 끝): market_pass_orders·market_pass_checkout_acks·market_pass_refund_requests.user_id 도 profiles ON DELETE RESTRICT —
+  // 회원 공개 전 시험 기간에는 직원 관리자가 결제 고지 동의만 해도 행이 생긴다. 새 표는 타입 생성 전이라 타입 없는 클라이언트로 센다.
+  const blockingSources: Array<{ table: string; label: string }> = [
     { table: 'support_tickets', label: '고객지원 문의' },
     { table: 'checkout_attempts', label: '결제 시도' },
     { table: 'payment_orders', label: '결제 주문' },
+    { table: 'market_pass_orders', label: '회원권 결제 주문' },
+    { table: 'market_pass_checkout_acks', label: '회원권 결제 동의' },
+    { table: 'market_pass_refund_requests', label: '회원권 환불 작업' },
   ]
+  const untypedAdmin = admin as unknown as SupabaseClient
   for (const { table, label } of blockingSources) {
-    const { count: refCount, error: refError } = await admin
+    const { count: refCount, error: refError } = await untypedAdmin
       .from(table)
       .select('id', { count: 'exact', head: true })
       .eq('user_id', userId)

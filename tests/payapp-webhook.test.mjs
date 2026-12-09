@@ -32,9 +32,15 @@ const memberNotifications = memberNotificationsServer({
     return { error: null }
   },
 })
+// 32번: 통보 처리기가 회원권 경로 모듈을 불러온다(회원권 경로 시험은 tests/market-pass-webhook.test.mjs).
+const marketPassWebhook = loadModule('../src/lib/market-pass-webhook-server.ts', {
+  '@/lib/market-pass': loadModule('../src/lib/market-pass.ts'),
+  '@/lib/market-pass-server': { notifyMarketPassRefundCompleted: async () => ({ sent: true }) },
+})
 const { handlePayAppFeedback, cancellationFollowUps } = loadModule('../src/lib/payapp-webhook-server.ts', {
   '@/lib/payapp-server': payapp,
   '@/lib/member-notifications-server': memberNotifications,
+  '@/lib/market-pass-webhook-server': marketPassWebhook,
 })
 
 const ENV = {
@@ -232,7 +238,7 @@ test('an ignored cancel notification is alerted as critical, other ignored ones 
 
   // 주문이 없는 비취소 통보는 warning 경보로 남는다.
   const notPaid = createFakeAdmin({
-    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
   })
   await handlePayAppFeedback(feedbackBody({ pay_state: '1' }), notPaid)
   assert.equal(notPaid.calls.alerts[0].p_severity, 'warning')
@@ -240,7 +246,7 @@ test('an ignored cancel notification is alerted as critical, other ignored ones 
 
   // 주문이 없는 취소 통보는 critical 경보로 남는다.
   const cancelled = createFakeAdmin({
-    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
   })
   await handlePayAppFeedback(feedbackBody({ pay_state: '9' }), cancelled)
   assert.equal(cancelled.calls.alerts[0].p_code, 'PAYAPP_FEEDBACK_ORDER_NOT_FOUND')
@@ -331,7 +337,7 @@ test('notifications rejected by validation are ignored with an alert', async () 
 test('notifications with an order id but no order are recorded and alerted', async () => {
   for (const payState of ['1', '4']) {
     const admin = createFakeAdmin({
-      rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+      rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
     })
 
     assert.equal((await handlePayAppFeedback(feedbackBody({ pay_state: payState }), admin)).body, 'SUCCESS')
@@ -346,7 +352,7 @@ test('notifications without var1 that match no order are foreign sales: recorded
   for (const payState of ['1', '4', '9', '70']) {
     for (const var1 of ['', '   ']) {
       const admin = createFakeAdmin({
-        rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+        rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
       })
 
       const body = feedbackBody({ var1, pay_state: payState, orig_mul_no: '1999' })
@@ -362,7 +368,7 @@ test('notifications without var1 that match no order are foreign sales: recorded
 
 test('foreign sales with an unreadable date still leave no alert', async () => {
   const admin = createFakeAdmin({
-    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
   })
 
   assert.equal((await handlePayAppFeedback(feedbackBody({ var1: '', pay_date: 'not-a-date' }), admin)).body, 'SUCCESS')
@@ -373,7 +379,7 @@ test('foreign sales with an unreadable date still leave no alert', async () => {
 test('partial cancels without var1 or orig_mul_no had no lookup key and still alert', async () => {
   for (const payState of ['70', '71']) {
     const admin = createFakeAdmin({
-      rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+      rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
     })
 
     assert.equal((await handlePayAppFeedback(feedbackBody({ var1: '', pay_state: payState }), admin)).body, 'SUCCESS')
@@ -385,7 +391,7 @@ test('partial cancels without var1 or orig_mul_no had no lookup key and still al
 test('a partial cancel without orig_mul_no or var1 is a critical alert', async () => {
   for (const payState of ['70', '71']) {
     const admin = createFakeAdmin({
-      rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+      rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
     })
 
     assert.equal((await handlePayAppFeedback(feedbackBody({ var1: '', pay_state: payState }), admin)).body, 'SUCCESS')
@@ -398,7 +404,7 @@ test('a partial cancel without orig_mul_no or var1 is a critical alert', async (
 
   // orig_mul_no가 있으면 사이트 밖 분기 조건은 그대로다(경보 없음).
   const foreign = createFakeAdmin({
-    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }) },
+    rpc: { apply_payapp_feedback: () => ok({ result: 'order_not_found' }), apply_market_pass_feedback: () => ok({ result: 'order_not_found' }) },
   })
   await handlePayAppFeedback(feedbackBody({ var1: '', pay_state: '70', orig_mul_no: '1999' }), foreign)
   assert.equal(foreign.events.get('payapp:2000:70').last_error_code, 'PAYAPP_FOREIGN_FEEDBACK')
@@ -714,7 +720,7 @@ test('a failed member notification leaves the reply unchanged and records one ME
     { label: 'disabled', server: { ...memberNotificationsServer(), sendMemberNotification: async () => ({ sent: false, reason: 'disabled' }) }, alerted: false },
   ]
   for (const item of cases) {
-    const webhook = loadModule('../src/lib/payapp-webhook-server.ts', { '@/lib/payapp-server': payapp, '@/lib/member-notifications-server': item.server })
+    const webhook = loadModule('../src/lib/payapp-webhook-server.ts', { '@/lib/payapp-server': payapp, '@/lib/member-notifications-server': item.server, '@/lib/market-pass-webhook-server': marketPassWebhook })
     for (const alertThrows of [false, true]) {
       const admin = createFakeAdmin({
         alertThrows,

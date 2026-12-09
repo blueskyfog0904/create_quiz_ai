@@ -59,6 +59,8 @@ interface CartViewProps {
   initialView: MarketCartView
   // 변경 예정 약관 한 줄 안내(서버 부품, 15번 6-2). 구매 고지 문구는 바꾸지 않는다.
   upcomingNotice?: ReactNode
+  // 32번 8-5: 회원권으로 받을 수 있는 자료 줄(상품 id)과 그 안내(DB). 없으면 null.
+  passCovered?: { itemIds: string[]; notice: string } | null
 }
 
 type AnnounceOrigin = 'panel' | 'list' | 'silent'
@@ -85,7 +87,7 @@ function sumCredits(lines: { chargedCredits: number | null }[]) {
   return lines.reduce((total, line) => total + (line.chargedCredits ?? 0), 0)
 }
 
-export function CartView({ initialView, upcomingNotice }: CartViewProps) {
+export function CartView({ initialView, upcomingNotice, passCovered = null }: CartViewProps) {
   const router = useRouter()
   const [view, setView] = useState(initialView)
   const [forcedPartialIds, setForcedPartialIds] = useState<string[]>([])
@@ -620,6 +622,7 @@ export function CartView({ initialView, upcomingNotice }: CartViewProps) {
             conflictLineIds={conflictIds}
             previousCredits={previousCredits}
             alreadyOwnedNotice={view.purchaseExtraTexts?.cartAlreadyOwnedNotice ?? null}
+            passCovered={passCovered}
             onToggle={(ids, isSelected) => void updateSelection(ids, isSelected)}
             onToggleAll={() => void updateSelection(selectableItems.map((item) => item.id), !allSelected)}
             onRemove={(ids) => void removeItems(ids)}

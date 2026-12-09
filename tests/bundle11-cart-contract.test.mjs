@@ -198,7 +198,8 @@ test('함께 살 수 없는 선택은 공용 판정 함수로 미리 막고 줄�
 
 test('page: 첫 값·개발 띠·15번 한 줄 안내만', () => {
   assert.match(page, /<CheckoutConsentPreviewBand preview=\{view\.consentPreview\} \/>/)
-  assert.match(page, /<CartView initialView=\{view\} upcomingNotice=\{<UpcomingPolicyNotice \/>\} \/>/)
+  // 32번 8-5: 회원권으로 받을 수 있는 줄 안내(passCovered)만 더한다
+  assert.match(page, /<CartView initialView=\{view\} upcomingNotice=\{<UpcomingPolicyNotice \/>\} passCovered=\{passCovered\} \/>/)
   assert.doesNotMatch(page, /isCheckoutConsentPreview|CHECKOUT_CONSENT_PREVIEW/)
   assert.doesNotMatch(shell, /isCheckoutConsentPreview|CHECKOUT_CONSENT_PREVIEW/)
 })

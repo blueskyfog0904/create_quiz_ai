@@ -42,7 +42,7 @@ const REASON_LABELS: Record<string, string> = {
   PAYER: '결제 회원',
   NOT_PAYER: '결제 이력 없음',
   IN_PROGRESS: '진행 중 결제·환불',
-  REFUND_PERIOD_OPEN: '환불 기간 남은 충전',
+  REFUND_PERIOD_OPEN: '환불 기간 남은 결제(충전·회원권)',
   PROVIDER_UNVERIFIED: '페이앱 요청 미확인',
   REDACTION_REQUIRED: '가림 확인 필요',
   RECENT_PAYMENT_ACTIVITY: '최근 결제 시도',
@@ -55,6 +55,7 @@ const PAID_REASON_LABELS: Record<string, string> = {
   PLAN_PURCHASE_SOURCE: '요금제 구매 크레딧',
   FEEDBACK_VERIFICATION_FAILED: '검증 실패 결제 통보',
   PAYMENT_ADMIN_ACTION: '결제 조치 기록',
+  MARKET_PASS_ORDER: '회원권 결제',
 }
 const IN_PROGRESS_LABELS: Record<string, string> = {
   orders: '진행 중 주문',
@@ -66,6 +67,8 @@ const IN_PROGRESS_LABELS: Record<string, string> = {
   pendingSources: '환불 대기 크레딧',
   alerts: '풀리지 않은 결제 경보',
   generationJobs: '생성 작업',
+  passRefunds: '회원권 환불',
+  passOrders: '회원권 진행 중 주문',
 }
 const TARGET_KIND_LABELS: Record<WithdrawalRedactionItem['kind'], string> = {
   support_ticket: '문의',
@@ -497,8 +500,8 @@ export function MemberWithdrawalPanel({ userId, email, data }: { userId: string;
           ? `결제 회원 (${preview.hadPaymentReasons.map((reason) => PAID_REASON_LABELS[reason] ?? reason).join(', ')})`
           : preview.hasOrdersOrAttempts ? '결제 시도만' : '결제 이력 없음'],
         ['진행 중', inProgress.length ? inProgress.map(([key, count]) => `${IN_PROGRESS_LABELS[key] ?? key} ${count}`).join(' · ') : '없음'],
-        ['환불 기간 남은 충전', preview.refundPeriodOpen.length
-          ? preview.refundPeriodOpen.map((period) => `마감 ${fmt(period.deadline)} · 차단 끝 ${fmt(period.blockedUntil)}${period.inBuffer ? '(휴일 여유)' : ''}`).join(' / ')
+        ['환불 기간 남은 결제(충전·회원권)', preview.refundPeriodOpen.length
+          ? preview.refundPeriodOpen.map((period) => `${period.kind === 'market_pass' ? '회원권 · ' : ''}마감 ${fmt(period.deadline)} · 차단 끝 ${fmt(period.blockedUntil)}${period.inBuffer ? '(휴일 여유)' : ''}`).join(' / ')
           : '없음'],
         ['페이앱 미확인 주문', `${preview.providerUnverified.length}건`],
         ['답변 대기 문의', `${preview.pendingTicketCount}건 (전체 ${preview.ticketCount}건)`],

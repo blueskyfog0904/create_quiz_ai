@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import {
   buildRefundTargetSnapshotFromOrder,
@@ -23,7 +24,10 @@ import type { Tables, TablesInsert, TablesUpdate } from '@/types/supabase'
 type WithWorkspaceSubject = { workspace_subject: WorkspaceSubject }
 type WithOptionalWorkspaceSubject = { workspace_subject?: WorkspaceSubject }
 
-export type MarketItem = Tables<'market_items'> & WithWorkspaceSubject
+// 32번(연간 회원권) M1 열 market_items.pass_excluded('회원권 제외', 기본 false). 타입 파일(src/types/supabase.ts)을 다시 만들기 전이라
+// 여기서 선택 열로 더한다 — 상품 조회는 '*' 로 읽어 DB 적용 뒤에만 값이 실리고, 그 전에는 없음(= 제외 아님)이다.
+type MarketItemPassFields = { pass_excluded?: boolean }
+export type MarketItem = Tables<'market_items'> & WithWorkspaceSubject & MarketItemPassFields
 export type MarketItemFile = Tables<'market_item_files'> & WithWorkspaceSubject
 export type MarketPurchase = Tables<'market_purchases'> & WithWorkspaceSubject
 export type MarketDownloadEvent = Tables<'market_download_events'> & WithWorkspaceSubject
@@ -43,7 +47,7 @@ export type MarketEntitlementWithDownloadPeriod = MarketEntitlement & {
 }
 export type MarketRefundRequest = Tables<'market_refund_requests'> & WithWorkspaceSubject
 
-type MarketItemInsert = TablesInsert<'market_items'> & WithOptionalWorkspaceSubject
+type MarketItemInsert = TablesInsert<'market_items'> & WithOptionalWorkspaceSubject & MarketItemPassFields
 
 // 관리자 상품 화면용: 상품 이미지와 카테고리 항목 기본 이미지(표시 우선순위 D6의 1·2단계)
 export interface MarketItemImageRef {
@@ -1838,14 +1842,118 @@ export async function listMarketSubproductDownloadFilesForUser(
   return sortDownloadFilesByCategoryOrder(downloadFiles, categoryBySubproductId)
 }
 
+// 32번 10-4: 회원권으로 받을 수 있는 파일 목록(상품 상세의 [회원권으로 받기] 버튼). 권한 대신 회원권 대상 여부(8-2 식)로 고른다 —
+// 상품 published·활성·삭제 아님·회원권 제외 아님, 파일·서브상품·파일 유형 활성, 과목(workspace_subject)이 상품과 같음.
+// 받기 주소는 개별 구매와 같은 다운로드 route 이고, 실제 허용·기록은 route 가 DB 함수(reserve_market_pass_download)로 다시 판정한다.
+// 회원 기간·하루 상한은 여기서 보지 않는다(부르는 쪽이 get_market_pass_status 로 본다).
+export async function listMarketPassDownloadFilesForItem(
+  itemId: string,
+  workspaceSubject?: WorkspaceSubject
+): Promise<MarketSubproductDownloadFile[]> {
+  const supabase = getAdminSupabase()
+  const item = await getMarketItemById(itemId, workspaceSubject)
+  if (!item || item.status !== 'published' || item.is_active !== true || item.deleted_at !== null || item.pass_excluded === true) {
+    return []
+  }
+
+  const [fileResult, subproductResult, fileTypeResult, categoryResult] = await Promise.all([
+    supabase
+      .from('market_subproduct_files')
+      .select('id, item_id, subproduct_id, file_type_id, original_file_name')
+      .eq('item_id', itemId)
+      .eq('workspace_subject', item.workspace_subject)
+      .eq('is_active', true)
+      .is('deleted_at', null)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('market_item_subproducts')
+      .select('id, title, category_id')
+      .eq('item_id', itemId)
+      .eq('workspace_subject', item.workspace_subject)
+      .eq('is_active', true)
+      .is('deleted_at', null),
+    supabase
+      .from('market_file_types')
+      .select('id, code, label')
+      .eq('workspace_subject', item.workspace_subject)
+      .eq('is_active', true)
+      .is('deleted_at', null),
+    supabase
+      .from('market_subproduct_categories')
+      .select('id, slug, name, sort_order')
+      .eq('workspace_subject', item.workspace_subject),
+  ])
+
+  for (const result of [fileResult, subproductResult, fileTypeResult, categoryResult]) {
+    if (result.error) {
+      throw new Error(result.error.message)
+    }
+  }
+
+  const categoryById = new Map((categoryResult.data ?? []).map((category) => [category.id, category]))
+  const subproductById = new Map((subproductResult.data ?? []).map((subproduct) => [subproduct.id, subproduct]))
+  const fileTypeById = new Map((fileTypeResult.data ?? []).map((fileType) => [fileType.id, fileType]))
+  const categoryBySubproductId = new Map((subproductResult.data ?? []).map((subproduct) => [
+    subproduct.id,
+    categoryById.get(subproduct.category_id),
+  ]))
+
+  const passFiles = (fileResult.data ?? [])
+    .filter((file) => subproductById.has(file.subproduct_id) && fileTypeById.has(file.file_type_id))
+    .map((file) => {
+      const subproduct = subproductById.get(file.subproduct_id)!
+      const fileType = fileTypeById.get(file.file_type_id)!
+      const category = categoryById.get(subproduct.category_id)
+      return {
+        id: file.id,
+        itemId: file.item_id,
+        subproductId: file.subproduct_id,
+        categorySlug: category?.slug ?? null,
+        subproductTitle: resolveMarketSubproductDisplayTitle(category?.name, subproduct.title),
+        fileTypeCode: fileType.code,
+        fileTypeLabel: fileType.label,
+        originalFileName: file.original_file_name,
+        downloadUrl: `/api/market/items/${file.item_id}/download?fileId=${file.id}`,
+      }
+    })
+
+  return sortDownloadFilesByCategoryOrder(passFiles, categoryBySubproductId)
+}
+
+// 32번 8-5: 장바구니 줄의 "회원권으로 받을 수 있는 자료예요" 안내 대상. 주어진 상품 중 회원권 대상(8-2 식의 상품 조건)이고
+// 과목이 subjects(회원이 지금 유효한 회원권을 가진 과목)에 드는 상품 id. 결제(checkout_market_selection)는 바꾸지 않는다 — 안내만.
+export async function listMarketPassCoveredItemIds(itemIds: string[], subjects: string[]): Promise<string[]> {
+  const ids = Array.from(new Set(itemIds))
+  if (ids.length === 0 || subjects.length === 0) {
+    return []
+  }
+  // pass_excluded 는 M1 열이다(타입 파일 재생성 전). 회원권 상태 조회(DB 함수)가 성공한 뒤에만 부른다.
+  const { data, error } = await (getAdminSupabase() as unknown as SupabaseClient)
+    .from('market_items')
+    .select('id, workspace_subject, status, is_active, deleted_at, pass_excluded')
+    .in('id', ids)
+    .in('workspace_subject', subjects)
+    .eq('status', 'published')
+    .eq('is_active', true)
+    .is('deleted_at', null)
+    .eq('pass_excluded', false)
+
+  if (error) {
+    throw new Error(error.message)
+  }
+
+  return ((data ?? []) as { id: string }[]).map((row) => row.id)
+}
+
 // 상품 과목은 카테고리 칸의 과목(workspace_subject, 라우트가 칸에서 읽어 넘김)이다. 새 상품은 게시판에 연결하지 않는다(S4).
 export async function createMarketItem(
   input: Pick<TablesInsert<'market_items'>,
     'title' | 'summary' | 'description' | 'thumbnail_image_id' | 'exam_year' | 'exam_month' |
     'grade_level' | 'source_type' | 'source_1' | 'source_2' | 'source_3' | 'source_4' | 'question_count' |
     'pdf_price' | 'hwp_price' | 'zip_price' | 'sort_order' | 'status' | 'is_active' | 'published_at' | 'draft_source' | 'created_by' | 'updated_by'>
-    & { workspace_subject: WorkspaceSubject; category_item_id: string }
-) {
+    & { workspace_subject: WorkspaceSubject; category_item_id: string } & MarketItemPassFields
+): Promise<MarketItem | null> {
   const supabase = getAdminSupabase()
   const normalized = validateMarketItemInput(input)
 
@@ -1876,6 +1984,8 @@ export async function createMarketItem(
     published_at: (input.status ?? 'draft') === 'published' ? (input.published_at ?? new Date().toISOString()) : null,
     created_by: input.created_by ?? null,
     updated_by: input.updated_by ?? null,
+    // 32번 '회원권 제외': 값을 받았을 때만 쓴다(없으면 DB 기본값 false — 열을 모르는 저장 경로는 지금과 같다).
+    ...(input.pass_excluded === undefined ? {} : { pass_excluded: input.pass_excluded }),
   }
 
   const { data, error } = await supabase
@@ -1897,7 +2007,8 @@ export async function updateMarketItem(
     'title' | 'summary' | 'description' | 'thumbnail_image_id' | 'exam_year' | 'exam_month' |
     'grade_level' | 'source_type' | 'source_1' | 'source_2' | 'source_3' | 'source_4' | 'question_count' | 'category_item_id' |
     'pdf_price' | 'hwp_price' | 'zip_price' | 'sort_order' | 'status' | 'is_active' | 'published_at' | 'draft_source' | 'updated_by'>
-) {
+    & MarketItemPassFields
+): Promise<MarketItem | null> {
   const supabase = getAdminSupabase()
   const current = await getMarketItemById(id)
 
@@ -1944,6 +2055,8 @@ export async function updateMarketItem(
       ? (input.published_at ?? current.published_at ?? new Date().toISOString())
       : null,
     updated_by: input.updated_by ?? current.updated_by,
+    // 32번 '회원권 제외': undefined = 변경 없음(열을 쓰지 않는다)
+    ...(input.pass_excluded === undefined ? {} : { pass_excluded: input.pass_excluded }),
   }
 
   const { data, error } = await supabase

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import {
@@ -23,6 +24,7 @@ import { isPendingRefundBlockingFile } from '@/lib/market-refund-rules'
 import { createAdminClient as createScopeClient } from '@/lib/supabase/bypass'
 import { checkMemberSuspensionForApi, memberSuspensionDownloadRedirect } from '@/lib/member-suspension-server'
 import { MARKET_DOWNLOAD_EXPIRED_QUERY_KEY, MARKET_DOWNLOAD_EXPIRED_QUERY_VALUE } from '@/lib/market-download-period'
+import type { PassBlockCode } from '@/lib/market-pass'
 
 export const dynamic = 'force-dynamic'
 
@@ -104,6 +106,14 @@ async function handleMarketV2Download(
     if (!entitlement) {
       // 거절 우선순위(관리자 진단과 같은 함수): 권한 없음 → 환불 심사 중 → 다운로드 기간 종료 → 주문 정보 없음.
       const block = getMarketSubproductFileDownloadBlock(target, coveringEntitlements, pendingRefundOrderIds)
+      // 32번 8-1: 개별 권한으로 받을 수 없을 때만 회원권을 본다(개별 권한이 늘 먼저). 주문 정보 없음(order_missing)은
+      // 데이터 이상 신호라 회원권으로 가리지 않는다. 회원권이 없는 회원이면 null 이 와서 아래 지금 응답을 그대로 쓴다.
+      if (block !== 'order_missing') {
+        const passResponse = await tryMarketPassDownload(request, userId, itemId, file)
+        if (passResponse) {
+          return passResponse
+        }
+      }
       if (block === 'no_entitlement') {
         return NextResponse.json({ success: false, error: { code: 'FORBIDDEN', message: '구매 후 다운로드할 수 있습니다.' } }, { status: 403 })
       }
@@ -251,4 +261,86 @@ async function handleLegacyMarketDownload(request: NextRequest, userId: string, 
       },
     }, { status: 500 })
   }
+}
+
+// ── 32번 연간 회원권(계획 8-1) ──────────────────────────────────────────────────────────────────────────
+// 회원권 막힘은 날 JSON 대신 303 이동이다(받기 버튼은 <a href> 이동 — 28번 기한 종료 303 과 같은 이유). passBlock 값은 아래 허용 목록에서만 나온다.
+// 상세로 보내는 3개(상세 화면이 market_pass_content.passBlock.<code> 안내 띠를 보인다). 과목을 함께 실어 상세가 과목 주소로 다시 보내며 값을 잃지 않게 한다.
+const MARKET_PASS_ITEM_REDIRECT_CODES: readonly PassBlockCode[] = ['PASS_DAILY_LIMIT', 'PASS_ITEM_EXCLUDED', 'PASS_ON_HOLD']
+// 기간은 있는데 상품이 공개가 아니게 된 경우(숨김 등). 비공개 상품 상세는 열리지 않을 수 있어 회원권 화면으로 보낸다.
+const MARKET_PASS_NOT_AVAILABLE_CODE: PassBlockCode = 'PASS_ITEM_NOT_AVAILABLE'
+const MARKET_PASS_PAGE_PATH = '/mypage/passes'
+
+type MarketPassReserveResult =
+  | { ok: true; storage_bucket: string; storage_path: string }
+  | { ok: false; code: string; hasActivePass?: boolean }
+
+function readMarketPassReserveResult(data: unknown): MarketPassReserveResult | null {
+  if (typeof data !== 'object' || data === null) return null
+  const row = data as Record<string, unknown>
+  if (row.ok === true && typeof row.storage_bucket === 'string' && typeof row.storage_path === 'string') {
+    return { ok: true, storage_bucket: row.storage_bucket, storage_path: row.storage_path }
+  }
+  if (row.ok === false && typeof row.code === 'string') {
+    return { ok: false, code: row.code, hasActivePass: row.hasActivePass === true }
+  }
+  return null
+}
+
+// 개별 권한으로 받을 수 없는 파일을 회원권으로 받는다. DB 함수가 기간·제외·취소 표식·하루 상한을 보고 다운로드 기록(pass_file)을 남긴 뒤에만
+// 서명 URL 을 만든다 — 이 기록이 회원권 환불 판정의 '받음'이다(거절된 시도는 함수가 기록 전에 막아 남지 않는다).
+// 회원권이 없는 회원(PASS_NONE·기간 없는 PASS_ITEM_NOT_AVAILABLE·기간 없는 PASS_ITEM_EXCLUDED)이거나 함수를 부르지 못하면 null — 부른 쪽이 지금 응답을 그대로 낸다.
+async function tryMarketPassDownload(
+  request: NextRequest,
+  userId: string,
+  itemId: string,
+  file: NonNullable<Awaited<ReturnType<typeof getActiveMarketSubproductFileForDownload>>>
+): Promise<Response | null> {
+  // 새 함수 타입은 src/types/supabase.ts 재생성 전이라 타입 없는 클라이언트로 부른다(30번 쿠폰 관례).
+  const passDb = createAdminClient() as unknown as SupabaseClient
+  const { data, error } = await passDb.rpc('reserve_market_pass_download', {
+    p_user_id: userId,
+    p_item_id: itemId,
+    p_subproduct_file_id: file.id,
+    p_ip_address: getIpAddress(request),
+    p_user_agent: getUserAgent(request),
+  })
+  const result = error ? null : readMarketPassReserveResult(data)
+  if (!result) {
+    // 내주지 않는다(fail closed — 기록도 없음). 회원권이 없는 회원의 응답이 이 함수 때문에 바뀌지 않게 지금 응답으로 둔다.
+    console.error('[market-download] 회원권 다운로드 판정 실패', error?.code ?? error?.message ?? 'invalid response')
+    return null
+  }
+
+  if (result.ok) {
+    const { data: signed, error: signError } = await passDb
+      .storage
+      .from(result.storage_bucket)
+      .createSignedUrl(result.storage_path, 60 * 5, {
+        download: file.original_file_name || true,
+      })
+    if (signError || !signed?.signedUrl) {
+      // 기록은 남는다(그 기간은 '받음' — 계획 15절 R6). 회원이 알려 오면 대표가 콘솔에서 직접 처리한다(3-6).
+      return NextResponse.json({
+        success: false,
+        error: { code: 'SIGNED_URL_FAILED', message: signError?.message || '다운로드 URL 생성에 실패했습니다.' },
+      }, { status: 500 })
+    }
+    return NextResponse.redirect(signed.signedUrl)
+  }
+
+  const code = MARKET_PASS_ITEM_REDIRECT_CODES.find((allowed) => allowed === result.code)
+  // 제외 상품은 기간이 없는 회원에게도 PASS_ITEM_EXCLUDED 가 온다 — 회원권이 없는 회원이므로 지금 응답 그대로.
+  if (code && (code !== 'PASS_ITEM_EXCLUDED' || result.hasActivePass)) {
+    const detailUrl = new URL(`/items/${encodeURIComponent(itemId)}`, request.url)
+    detailUrl.searchParams.set('subject', file.workspace_subject)
+    detailUrl.searchParams.set('passBlock', code)
+    return NextResponse.redirect(detailUrl, 303)
+  }
+  if (result.code === MARKET_PASS_NOT_AVAILABLE_CODE && result.hasActivePass) {
+    const passesUrl = new URL(MARKET_PASS_PAGE_PATH, request.url)
+    passesUrl.searchParams.set('passBlock', MARKET_PASS_NOT_AVAILABLE_CODE)
+    return NextResponse.redirect(passesUrl, 303)
+  }
+  return null
 }

@@ -5,6 +5,7 @@ import '../src/components/features/passages/node-test-register.mjs'
 
 import {
   ADMIN_MARKET_MENU_HREFS,
+  ADMIN_PAYMENT_MENU_HREFS,
   ADMIN_QUESTION_BANK_MENU_HREFS,
   DEFAULT_ADMIN_SIDEBAR_NAVIGATION_CONFIG,
   moveAdminSidebarHref,
@@ -317,4 +318,15 @@ test('문제마켓 상품 등록과 상품 관리는 별도 메뉴이고, 상품
   const manage = items.find((item) => item.href === '/admin/market/products')
   assert.equal(manage?.name, '문제마켓 상품 관리')
   assert.equal(manage?.exact, true)
+})
+
+test('32번 회원권 메뉴는 주문·결제 묶음에 있고, 기본 순서는 쿠폰 다음이며 기본 이름은 회원권이다', () => {
+  const defaults = DEFAULT_ADMIN_SIDEBAR_NAVIGATION_CONFIG.items
+  assert.equal(defaults.indexOf('/admin/coupons') + 1, defaults.indexOf('/admin/passes'))
+  assert.ok(ADMIN_PAYMENT_MENU_HREFS.includes('/admin/passes'))
+  const item = resolveAdminSidebarMenuItems('korean').find((menu) => menu.href === '/admin/passes')
+  assert.equal(item?.name, '회원권')
+  assert.equal(item?.icon, 'idCard')
+  const payments = resolveAdminSidebarNavigationNodes('korean').find((node) => node.type === 'group' && node.id === 'payments')
+  assert.ok(payments?.items.some((menu) => menu.href === '/admin/passes'))
 })

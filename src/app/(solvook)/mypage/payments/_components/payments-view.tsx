@@ -130,20 +130,77 @@ function PaymentDetail({ detail }: { detail: PaymentChargeDetail }) {
   )
 }
 
+// 32번 연간 회원권 결제 줄(get_my_market_pass_payments — 충전 내역과 한 목록으로 합쳐 결제 시각 최신순). created_at 은 결제 시각.
+export interface MarketPassPaymentLine {
+  id: string
+  orderId: string
+  label: string
+  amount: number
+  status: string
+  created_at: string
+  refundedAmount: number
+}
+
+type PaymentRow =
+  | { kind: 'charge'; created_at: string; payment: NormalizedPaymentHistoryRecord }
+  | { kind: 'pass'; created_at: string; line: MarketPassPaymentLine }
+
+function PassPaymentItem({ line }: { line: MarketPassPaymentLine }) {
+  const badge = STATUS_BADGES[line.status] ?? {
+    label: line.status,
+    className: 'bg-[var(--studio-background)] text-[var(--studio-muted)]',
+  }
+  return (
+    <li className="flex flex-col justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-5">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-base font-semibold text-[var(--studio-ink)] break-keep">{line.label}</p>
+          <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.className}`}>
+            {badge.label}
+          </span>
+        </div>
+        <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-[var(--studio-muted)]">
+          <span>{formatKoreanDateTime(line.created_at)}</span>
+          <span>주문번호 {line.orderId}</span>
+        </p>
+      </div>
+      <div className="shrink-0 text-right">
+        <span
+          className={`[font-family:var(--studio-font-price)] text-lg font-bold ${
+            line.refundedAmount > 0 ? 'text-[var(--studio-muted)] line-through' : 'text-[var(--studio-ink)]'
+          }`}
+        >
+          ₩{line.amount.toLocaleString()}
+        </span>
+        {line.refundedAmount > 0 ? (
+          <p className="text-xs font-medium text-red-500">환불됨 {line.refundedAmount.toLocaleString()}원</p>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
 export function PaymentsView({
   payments,
   details,
+  passPayments = [],
 }: {
   payments: NormalizedPaymentHistoryRecord[]
   details: Record<string, PaymentChargeDetail>
+  passPayments?: MarketPassPaymentLine[]
 }) {
   const listQuery = useListQuery()
   const filters = useMemo(() => ({ fromDate: listQuery.params.get('fromDate') ?? '', toDate: listQuery.params.get('toDate') ?? '' }), [listQuery.params])
   const setFilters = (value: PaymentHistoryFilter) => listQuery.update({ ...value, page: 1 })
 
+  const rows = useMemo<PaymentRow[]>(() => [
+    ...payments.map((payment) => ({ kind: 'charge' as const, created_at: payment.created_at, payment })),
+    ...passPayments.map((line) => ({ kind: 'pass' as const, created_at: line.created_at, line })),
+  ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()), [passPayments, payments])
+
   const filteredPayments = useMemo(
-    () => filterPaymentsByHistoryFilter(payments, filters),
-    [filters, payments]
+    () => filterPaymentsByHistoryFilter(rows, filters),
+    [filters, rows]
   )
 
   const hasActiveFilter = Boolean(filters.fromDate || filters.toDate)
@@ -192,7 +249,7 @@ export function PaymentsView({
         <span className="ml-auto text-sm text-[var(--studio-muted)]">총 {filteredPayments.length}건</span>
       </div>
 
-      {payments.length === 0 ? (
+      {rows.length === 0 ? (
         <div className="mt-6">
           <StudioEmptyState
             title="결제 내역이 없습니다"
@@ -208,7 +265,9 @@ export function PaymentsView({
         </div>
       ) : (
         <ul className="mt-6 divide-y divide-[var(--studio-border)] rounded-[var(--studio-radius-card)] border border-[var(--studio-border)] bg-[var(--studio-surface)]">
-          {pagedPayments.map((payment) => {
+          {pagedPayments.map((row) => {
+            if (row.kind === 'pass') return <PassPaymentItem key={`pass-${row.line.id}`} line={row.line} />
+            const { payment } = row
             const badge = STATUS_BADGES[payment.status] ?? {
               label: payment.status,
               className: 'bg-[var(--studio-background)] text-[var(--studio-muted)]',

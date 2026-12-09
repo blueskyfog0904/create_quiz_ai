@@ -218,10 +218,10 @@ test('탈퇴 트리거(4-4): withdrawn_at NULL→값, DELETE 만, RAISE 없음 �
 test('권한 함수(4-5): 목록 = 12번까지의 ADMIN_PERMISSION_KEYS, md5(prosrc) 상수가 본문과 같음, 되돌리기는 20261118120000 본문 그대로', () => {
   const body = prosrc(migration, 'replace_admin_permission_grants')
   const list = body.match(/= ANY \(ARRAY\[([\s\S]*?)\]::text\[\]\)/)[1]
-  // 12번 정의의 목록은 12번까지의 권한이다. 그 뒤 28번(20261228100000)이 purchase.periods.manage 를, 30번(20261230101000)이 coupons.* 4개를 더해
-  // 이 함수를 다시 정의했다(가장 최근 정의 = 코드 목록인지는 tests/admin-permission-grants-contract.test.mjs 가 본다).
+  // 12번 정의의 목록은 12번까지의 권한이다. 그 뒤 28번(20261228100000)이 purchase.periods.manage 를, 30번(20261230101000)이 coupons.* 4개를,
+  // 32번(20270102101000)이 passes.* 2개를 더해 이 함수를 다시 정의했다(가장 최근 정의 = 코드 목록인지는 tests/admin-permission-grants-contract.test.mjs 가 본다).
   assert.deepEqual([...list.matchAll(/'([^']+)'/g)].map((m) => m[1]).sort(),
-    permissions.ADMIN_PERMISSION_KEYS.filter((key) => key !== 'purchase.periods.manage' && !key.startsWith('coupons.')).sort())
+    permissions.ADMIN_PERMISSION_KEYS.filter((key) => key !== 'purchase.periods.manage' && !key.startsWith('coupons.') && !key.startsWith('passes.')).sort())
   assert.equal(md5(body), 'd6cd294fb5cb60c7e17356c895bf259b')
   assert.ok(migration.includes("IS DISTINCT FROM 'd6cd294fb5cb60c7e17356c895bf259b'"))
   assert.ok(down.includes("IS DISTINCT FROM 'd6cd294fb5cb60c7e17356c895bf259b'"))
@@ -341,6 +341,8 @@ const ROUTE_TABLE = {
     'api/market/cart/checkout/route.ts POST',
     // 30번 쿠폰 받기(크레딧 지급 — 동의·정지 가드, 계획 7-1)
     'api/credits/coupons/redeem/route.ts POST',
+    // 32번 회원권 결제 주문(충전 주문과 같은 동의·정지 가드)
+    'api/market/passes/orders/route.ts POST',
     // 꺼진 기능(미들웨어 404)이지만 동의 가드가 있다
     'api/questions/generate/route.ts POST',
     'api/generate/listboard-jobs/[jobId]/run/route.ts POST',
@@ -370,6 +372,10 @@ const ROUTE_TABLE = {
     'api/payments/kakaopay/callback/approve/route.ts GET', 'api/payments/kakaopay/callback/cancel/route.ts GET',
     'api/payments/kakaopay/callback/fail/route.ts GET', 'api/payments/kakaopay/status/route.ts GET',
     '(auth)/consent/actions.ts', '(solvook)/mypage/consents/actions.ts',
+    // 32번 회원권: 주문 상태·결제 복귀는 충전과 같게, 환불 요청·철회는 다른 환불 요청과 같게 열어 둔다
+    'api/market/passes/orders/status/route.ts GET', 'api/market/passes/payapp/return/route.ts GET',
+    'api/market/passes/payapp/return/route.ts POST', 'api/market/passes/refund-requests/route.ts POST',
+    'api/market/passes/refund-requests/[requestId]/withdraw/route.ts POST',
   ],
   // 이미 닫힘(410·503). 상품 바로 구매 POST 는 11번에서 410 으로 닫혀 1절 표의 '동의 가드' 줄에서 옮겼다(구현 메모).
   closed: [
@@ -393,7 +399,7 @@ const ROUTE_TABLE = {
   ],
   // 회원 경로가 아님(서버 작업)
   server: ['api/cron/market/cleanup-auto-upload-drafts/route.ts POST', 'api/cron/market/download-reminders/route.ts POST',
-    'api/internal/payments/reconcile/route.ts POST'],
+    'api/internal/payments/reconcile/route.ts POST', 'api/cron/market/pass-reminders/route.ts POST'],
 }
 
 const APP_ROOT = new URL('../src/app/', import.meta.url).pathname

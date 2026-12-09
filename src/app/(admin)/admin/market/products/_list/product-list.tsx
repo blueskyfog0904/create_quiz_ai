@@ -342,6 +342,8 @@ export function ProductList({ ctx }: { ctx: ProductAdminContext }) {
                   {item.title}
                 </button>
                 {form.id === item.id ? <AdminStatusBadge label="편집 중" tone="info" /> : null}
+                {/* 32번 8-4: 회원권으로 받을 수 없는 상품 */}
+                {item.pass_excluded ? <AdminStatusBadge label="회원권 제외" tone="neutral" /> : null}
               </div>
               <p className="text-xs text-gray-500">{formatCategoryPath(getItemCategoryItemId(item))}</p>
               {warnings.length > 0 ? (
@@ -640,7 +642,13 @@ export function ProductListDialogs({ ctx }: { ctx: ProductAdminContext }) {
         open={!!duplicateTarget}
         onOpenChange={(open) => !open && !duplicatingItemId && setDuplicateTarget(null)}
         title={`[${duplicateTarget?.title ?? ''}] 상품을 복제할까요?`}
-        description="임시저장 사본을 만듭니다. 판매 파일·샘플·이용 근거는 복사하지 않습니다."
+        description={<>
+          임시저장 사본을 만듭니다. 판매 파일·샘플·이용 근거는 복사하지 않습니다.
+          {/* 32번 8-4(Q8): 제외 상품의 복제본은 포함(false)으로 만들어진다 */}
+          {duplicateTarget?.pass_excluded ? (
+            <span className="mt-2 block">이 상품은 &apos;회원권 제외&apos; 상품입니다. 복제본은 회원권으로 받을 수 있게(제외 꺼짐) 만들어지니, 필요하면 복제본에서 다시 체크하세요.</span>
+          ) : null}
+        </>}
         confirmLabel="복제"
         pending={Boolean(duplicatingItemId)}
         onConfirm={() => void handleConfirmDuplicate()}

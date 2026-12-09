@@ -14,6 +14,9 @@ const CLEANUP = read('supabase/scripts/20261218_bundle16_support_notification_ke
 const RESTORE = read('supabase/scripts/20261218_bundle16_support_notification_keys_restore.sql')
 const generator = await import('../supabase/scripts/bundle16_rehearsal/generate.mjs')
 const stripComments = (source) => source.replace(/--[^\n]*/g, '')
+// 32번(연간 회원권)이 끝에 더한 종류 — 16번 마이그레이션 목록과 대조할 때는 뺀다
+const PASS_KINDS = ['marketPassExpiring', 'marketPassRefundCompleted', 'marketPassRefundRejected']
+const withoutPassKinds = (list) => list.filter((kind) => !PASS_KINDS.includes(kind))
 
 function fnBody(name) {
   const match = MIGRATION.match(new RegExp(`AS \\$fn_${name}\\$([\\s\\S]*?)\\$fn_${name}\\$`))
@@ -77,8 +80,9 @@ test('첫 값은 옛 코드 글 그대로(빈 사유 대체 문구 없음), 마�
   // 28번이 끝에 더한 두 종류(값에 없어도 되는 종류)는 28번 알림 마이그레이션의 재정의가 가진다 — tests/bundle28-download-reminder.test.mjs 가 전체 목록을 대조한다
   assert.deepEqual(sqlArrayItems(problem.match(/v_kinds text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),
     rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !rules.MEMBER_NOTIFICATION_OPTIONAL_KIND_KEYS.includes(kind)))
+  // 32번이 끝에 더한 회원권 세 종류(값에 없어도 되는 종류, marketPassRefundRejected 는 끌 수 없음)는 32번 재정의(M2)가 가진다 — tests/market-pass-notification-kinds.test.mjs
   assert.deepEqual(sqlArrayItems(problem.match(/v_locked text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),
-    rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !rules.MEMBER_NOTIFICATION_KINDS[kind].canDisable))
+    withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS).filter((kind) => !rules.MEMBER_NOTIFICATION_KINDS[kind].canDisable))
   assert.deepEqual(sqlArrayItems(problem.match(/v_title_only text\[\] := ARRAY\[([\s\S]*?)\];/)[1]),
     rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => rules.MEMBER_NOTIFICATION_KINDS[kind].titleOnly))
   assert.deepEqual(sqlArrayItems(problem.match(/v_categories text\[\] := ARRAY\[([\s\S]*?)\];/)[1]), [...rules.CREDIT_GRANT_CATEGORY_KEYS])
@@ -94,7 +98,7 @@ test('첫 값은 옛 코드 글 그대로(빈 사유 대체 문구 없음), 마�
 })
 
 test('끌 수 없는 종류는 셋(Q2: 회수·마켓 거절·충전 환불 거절)이고 내용에 {사유}가 필수, 끌 수 있는지는 코드 규칙', () => {
-  const locked = rules.MEMBER_NOTIFICATION_KIND_KEYS.filter((kind) => !rules.MEMBER_NOTIFICATION_KINDS[kind].canDisable)
+  const locked = withoutPassKinds(rules.MEMBER_NOTIFICATION_KIND_KEYS).filter((kind) => !rules.MEMBER_NOTIFICATION_KINDS[kind].canDisable)
   assert.deepEqual(locked, ['creditRevoked', 'marketRefundRejected', 'chargeRefundRejected'])
   for (const kind of locked) assert.deepEqual([...rules.MEMBER_NOTIFICATION_KINDS[kind].required], ['{사유}'], kind)
   const texts = seedMemberNotificationTexts()

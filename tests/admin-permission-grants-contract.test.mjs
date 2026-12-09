@@ -88,18 +88,21 @@ test('권한 교체 함수는 모르는 권한 이름을 거부하고, 그 목�
   const body = functionBody('replace_admin_permission_grants')
   const latest = latestReplaceDefinition()
   // 12번(20261214100000)이 members.memo·members.suspend 를, 28번(20261228100000)이 purchase.periods.manage 를,
-  // 30번(20261230101000)이 coupons.view·coupons.distribute·coupons.manage·coupons.limits.manage 를 더해 다시 정의했다.
-  assert.equal(latest.name, '20261230101000_coupon_core.sql')
+  // 30번(20261230101000)이 coupons.view·coupons.distribute·coupons.manage·coupons.limits.manage 를,
+  // 32번(20270102101000)이 passes.view·passes.manage 를 더해 다시 정의했다.
+  assert.equal(latest.name, '20270102101000_market_pass_core.sql')
   const sqlKeys = permissionList(latest.body)
   assert.deepEqual([...sqlKeys].sort(), [...permissions.ADMIN_PERMISSION_KEYS].sort())
   // 최근 정의는 처음 정의에서 credits.limits.manage(20261118120000)·members.memo·members.suspend(12번)·purchase.periods.manage(28번)·coupons.* 4개(30번)
-  // 이름만 더했다(나머지 본문은 같다).
+  // ·passes.* 2개(32번) 이름만 더했다(나머지 본문은 같다).
   const COUPON_KEYS = ['coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage']
-  assert.deepEqual([...permissionList(body), 'credits.limits.manage', 'members.memo', 'members.suspend', 'purchase.periods.manage', ...COUPON_KEYS].sort(),
+  const PASS_KEYS = ['passes.view', 'passes.manage']
+  assert.deepEqual([...permissionList(body), 'credits.limits.manage', 'members.memo', 'members.suspend', 'purchase.periods.manage', ...COUPON_KEYS, ...PASS_KEYS].sort(),
     [...sqlKeys].sort())
   assert.equal(
     latest.body.replace("'reports.view', 'credits.limits.manage',\n       'members.memo', 'members.suspend', 'purchase.periods.manage',\n"
-      + "       'coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage'", "'reports.view'"),
+      + "       'coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage',\n"
+      + "       'passes.view', 'passes.manage'", "'reports.view'"),
     body.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION')
   )
   assert.match(body, /RAISE EXCEPTION 'ADMIN_PERMISSION_UNKNOWN'/)

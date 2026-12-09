@@ -15,12 +15,13 @@ const grant = (permission, limits = {}) => ({ permission, limits })
 const staff = (...rows) => buildAdminAccess(USER_ID, { is_admin: true, admin_role: 'staff' }, rows)
 const owner = buildAdminAccess(USER_ID, { is_admin: true, admin_role: 'owner' }, [])
 
-test('권한 항목은 계획 표의 16개 + 지급 기본 한도 변경(2026-11-18) + 회원 메모·정지(12번) + 자료 다운로드 기간 변경(28번) + 쿠폰 4개(30번)이고, 의존과 한도 키가 표와 같다', () => {
+test('권한 항목은 계획 표의 16개 + 지급 기본 한도 변경(2026-11-18) + 회원 메모·정지(12번) + 자료 다운로드 기간 변경(28번) + 쿠폰 4개(30번) + 회원권 2개(32번)이고, 의존과 한도 키가 표와 같다', () => {
   assert.deepEqual(ADMIN_PERMISSION_KEYS, [
     'support.manage', 'content.manage', 'orders.view', 'members.view', 'members.memo', 'members.suspend', 'credits.view', 'credits.grant', 'credits.limits.manage', 'credits.revoke',
     'refunds.market', 'refunds.payment', 'products.edit', 'products.delete', 'storefront.edit', 'reviews.manage',
     'pricing.manage', 'site.manage', 'purchase.periods.manage', 'reports.view',
     'coupons.view', 'coupons.distribute', 'coupons.manage', 'coupons.limits.manage',
+    'passes.view', 'passes.manage',
   ])
   const shape = (key) => [ADMIN_PERMISSIONS[key].requires, Object.keys(ADMIN_PERMISSIONS[key].limits)]
   assert.deepEqual(shape('credits.grant'), [['members.view', 'credits.view'], ['per_grant', 'per_day']])
@@ -42,6 +43,9 @@ test('권한 항목은 계획 표의 16개 + 지급 기본 한도 변경(2026-11
   for (const key of ['coupons.distribute', 'coupons.manage', 'coupons.limits.manage']) {
     assert.deepEqual(shape(key), [['members.view', 'coupons.view'], []], key)
   }
+  // 32번(회원권 계획 4-6): DB market_pass_actor_allowed 와 같은 목록(passes.view = +orders.view·members.view, passes.manage = +passes.view).
+  assert.deepEqual(shape('passes.view'), [['orders.view', 'members.view'], []])
+  assert.deepEqual(shape('passes.manage'), [['orders.view', 'members.view', 'passes.view'], []])
 
   for (const key of ADMIN_PERMISSION_KEYS) {
     assert.ok(ADMIN_PERMISSIONS[key].label.length > 0, key)

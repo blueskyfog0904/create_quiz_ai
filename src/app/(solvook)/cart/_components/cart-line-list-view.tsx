@@ -49,6 +49,8 @@ export interface CartLineListViewProps {
   previousCredits: Readonly<Record<string, number>>
   // '이미 구매한 자료' 줄의 안내 문장(DB). 읽지 못했으면 null — 그 문장만 비운다.
   alreadyOwnedNotice: string | null
+  // 32번 8-5: 회원권으로 받을 수 있는 자료(상품 id)와 그 줄의 안내(DB cart.passCoveredNotice). 결제는 그대로 된다 — 안내만.
+  passCovered?: { itemIds: string[]; notice: string } | null
   onToggle: (ids: string[], isSelected: boolean) => void
   onToggleAll: () => void
   onRemove: (ids: string[]) => void
@@ -64,6 +66,7 @@ export function CartLineListView({
   conflictLineIds,
   previousCredits,
   alreadyOwnedNotice,
+  passCovered = null,
   onToggle,
   onToggleAll,
   onRemove,
@@ -140,6 +143,9 @@ export function CartLineListView({
           ) : null}
           {unavailableReason ? (
             <p className="mt-2 text-xs font-medium text-destructive">{unavailableReason}</p>
+          ) : null}
+          {passCovered && item.itemId && passCovered.itemIds.includes(item.itemId) ? (
+            <p className="mt-2 text-xs font-semibold text-[var(--studio-primary)]">{passCovered.notice}</p>
           ) : null}
           {conflicted ? (
             <p className="mt-2 text-xs font-semibold text-destructive">함께 살 수 없는 자료예요. 둘 중 하나를 빼 주세요.</p>

@@ -130,6 +130,23 @@ export const ADMIN_AUDIT_ACTIONS = {
   coupon_revoke: '쿠폰 지급분 회수',
   coupon_policy_update: '쿠폰 상한 설정 변경',
   coupon_content_update: '쿠폰 회원 문구 수정',
+  // 32번 묶음(연간 회원권, 계획 11-7): 아래는 모두 DB 함수가 같은 거래에서 남긴다. 회원의 [환불 요청]·[요청 취소]는 관리자 행위가 아니라 남기지 않는다.
+  // 결제 연결(5년) 쪽: admin_revoke·hold_release·order_review·withdrawn_order_close·refund_*·cancel_request_confirm
+  // (paymentLinkedActions 정책 값은 13번 보관 정책 작업 때 — 쿠폰과 같음).
+  market_pass_product_update: '회원권 상품 변경',
+  market_pass_policy_update: '회원권 설정 변경',
+  market_pass_content_update: '회원권 회원 문구 수정',
+  market_pass_admin_revoke: '회원권 회수(대표)',
+  market_pass_hold_release: '회원권 격리 해제(대표)',
+  market_pass_order_review: '회원권 주문 수동 확인',
+  market_pass_withdrawn_order_close: '탈퇴 회원 회원권 보류 주문 닫기(대표)',
+  market_pass_refund_owner: '회원권 환불 처리(대표)',
+  market_pass_refund_owner_denied: '회원권 환불 처리 거절됨(다시 판정)',
+  market_pass_refund_reject: '회원권 환불 요청 거절(대표)',
+  market_pass_cancel_request_confirm: '회원권 취소 요청 확인(대표)',
+  market_pass_refund_retry: '회원권 환불 재처리(대표)',
+  market_pass_refund_manual_complete: '회원권 환불 수동 완료(대표)',
+  market_pass_item_exclusion_change: '상품 회원권 제외 변경',
 } as const
 
 export type AdminAuditAction = keyof typeof ADMIN_AUDIT_ACTIONS

@@ -42,6 +42,8 @@ const DOWNLOAD_PERIOD_MIGRATION = read('supabase/migrations/20261228100000_marke
 const COUPON_MIGRATION = read('supabase/migrations/20261230101000_coupon_core.sql')
 // 대표로 지정(2026-12-05): grant_admin_owner 가 같은 거래에서 남긴다.
 const OWNER_GRANT_MIGRATION = read('supabase/migrations/20261231100000_admin_owner_grant.sql')
+// 32번 묶음(연간 회원권, 계획 11-7): 상품·설정·문구 저장, 수동 확인, 대표 돈 처리 기록은 DB 함수(M2)가 같은 거래에서 남긴다.
+const MARKET_PASS_MIGRATION = read('supabase/migrations/20270102101000_market_pass_core.sql')
 const DB_FUNCTION_ACTIONS = [
   [OWNER_GRANT_MIGRATION, 'admin_account_grant_owner'],
   [PERMISSION_MIGRATION, 'admin_permissions_replace'],
@@ -97,6 +99,19 @@ const DB_FUNCTION_ACTIONS = [
   [COUPON_MIGRATION, 'coupon_revoke'],
   [COUPON_MIGRATION, 'coupon_policy_update'],
   [COUPON_MIGRATION, 'coupon_content_update'],
+  [MARKET_PASS_MIGRATION, 'market_pass_product_update'],
+  [MARKET_PASS_MIGRATION, 'market_pass_policy_update'],
+  [MARKET_PASS_MIGRATION, 'market_pass_content_update'],
+  [MARKET_PASS_MIGRATION, 'market_pass_admin_revoke'],
+  [MARKET_PASS_MIGRATION, 'market_pass_hold_release'],
+  [MARKET_PASS_MIGRATION, 'market_pass_order_review'],
+  [MARKET_PASS_MIGRATION, 'market_pass_withdrawn_order_close'],
+  [MARKET_PASS_MIGRATION, 'market_pass_refund_owner'],
+  [MARKET_PASS_MIGRATION, 'market_pass_refund_owner_denied'],
+  [MARKET_PASS_MIGRATION, 'market_pass_refund_reject'],
+  [MARKET_PASS_MIGRATION, 'market_pass_cancel_request_confirm'],
+  [MARKET_PASS_MIGRATION, 'market_pass_refund_retry'],
+  [MARKET_PASS_MIGRATION, 'market_pass_refund_manual_complete'],
 ]
 // 9번 묶음: 대표 승인 SQL 템플릿·정책 문구 스크립트(supabase/scripts)가 record_admin_audit 로 적는 종류.
 const SCRIPT_ACTIONS = readdirSync(join(ROOT, 'supabase/scripts'))
@@ -584,11 +599,13 @@ test('나머지 기록 호출도 본 동작이 성공한 분기 뒤에 있다', 
   const review = after('src/app/api/admin/reviews/[reviewId]/route.ts', "return NextResponse.json({ error: result.message }, { status: 400 })")
   assert.ok(review.calls[0] > review.markerAt)
   // 상품: 수정·삭제가 끝난 뒤(상태·가격이 바뀐 수정만)
-  const item = after('src/app/api/admin/market/items/[id]/route.ts', 'const item = await updateMarketItem(id, {', 3)
+  const item = after('src/app/api/admin/market/items/[id]/route.ts', 'const item = await updateMarketItem(id, {', 4)
   assert.ok(item.calls.every((index) => index > item.markerAt))
   assert.match(item.source, /if \(publicStateChanged\) \{\n\s+await recordAdminAudit\(\{[\s\S]*?action: 'market_item_status_change'/)
   assert.match(item.source, /if \(item && priceKeys\.some\(\(key\) => currentItem\[key\] !== item\[key\]\)\) \{\n\s+await recordAdminAudit\(\{[\s\S]*?action: 'market_item_price_change'/)
-  assert.ok(item.calls[2] > item.source.indexOf('const { result } = await deleteOrHideMarketItem('))
+  // 32번 8-4: '회원권 제외'가 바뀐 수정만(본문에 값이 있고 저장 전·뒤가 다를 때)
+  assert.match(item.source, /if \(parsed\.data\.passExcluded !== undefined && item && \(item\.pass_excluded === true\) !== passExcludedBefore\) \{\n\s+await recordAdminAudit\(\{[\s\S]*?action: 'market_pass_item_exclusion_change'/)
+  assert.ok(item.calls[3] > item.source.indexOf('const { result } = await deleteOrHideMarketItem('))
   // 관리자 계정: 생성·비밀번호 재설정·삭제가 끝난 뒤
   const create = after('src/app/api/admin/admin-accounts/route.ts', 'const account = await createAdminAccount({')
   assert.ok(create.calls[0] > create.markerAt)

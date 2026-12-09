@@ -89,6 +89,9 @@ interface MarketItemFormState {
   status: 'draft' | 'published' | 'hidden' | 'archived'
   draftSource: 'manual' | 'auto_upload'
   isActive: boolean
+  // 32번 8-4: '회원권 제외'(market_items.pass_excluded). saved 는 불러온 값 — 바뀐 경우에만 저장 본문에 넣는다.
+  passExcluded: boolean
+  savedPassExcluded: boolean
 }
 
 interface AdminSamplePage {

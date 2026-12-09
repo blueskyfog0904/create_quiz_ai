@@ -70,6 +70,8 @@ const PAGE_REQUIREMENTS = {
   'coupons/page.tsx': 'coupons.view',
   'coupons/[id]/page.tsx': 'coupons.view',
   'coupons/settings/page.tsx': 'coupons.view',
+  // 32번: 연간 회원권(passes.view — orders.view·members.view 함께 필요. 바꾸기는 passes.manage, 돈 처리는 대표 — route·DB 가 다시 판정)
+  'passes/page.tsx': 'passes.view',
   'refunds/page.tsx': ['refunds.payment', 'refunds.market'],
   // 상품
   'market/products/page.tsx': 'products.edit',
@@ -238,6 +240,21 @@ const ROUTE_REQUIREMENTS = {
   'coupons/[id]/revoke/preview/route.ts': all('coupons.manage', 'GET'),
   'coupons/policy/route.ts': all('coupons.limits.manage', 'PUT'),
   'coupons/content/route.ts': all('coupons.manage', 'PUT'),
+  // 32번 회원권(계획 11절): 상품·설정·문구 저장과 주문 수동 확인은 passes.manage(대표 전용 값·동작은 DB 함수가 다시 거절),
+  // 환불 처리·거절·재시도·수동 완료, 탈퇴 회원 주문 닫기, 취소 요청 확인, 이용 회수·보류 해제는 대표만
+  'passes/products/route.ts': all('passes.manage', 'POST'),
+  'passes/products/[productId]/route.ts': all('passes.manage', 'PUT'),
+  'passes/policy/route.ts': all('passes.manage', 'PUT'),
+  'passes/content/route.ts': all('passes.manage', 'PUT'),
+  'passes/orders/[orderUuid]/review/route.ts': all('passes.manage', 'POST'),
+  'passes/orders/[orderUuid]/withdrawn-close/route.ts': all(OWNER, 'POST'),
+  'passes/orders/[orderUuid]/cancel-request-confirm/route.ts': all(OWNER, 'POST'),
+  'passes/refunds/[id]/process/route.ts': all(OWNER, 'POST'),
+  'passes/refunds/[id]/reject/route.ts': all(OWNER, 'POST'),
+  'passes/refunds/[id]/retry/route.ts': all(OWNER, 'POST'),
+  'passes/refunds/[id]/manual-complete/route.ts': all(OWNER, 'POST'),
+  'passes/grants/[grantId]/revoke/route.ts': all(OWNER, 'POST'),
+  'passes/grants/[grantId]/release-hold/route.ts': all(OWNER, 'POST'),
   // 10번: 회원 탈퇴(요청 기록·익명화·가림·보류 주문 닫기·보관함 열람)는 대표만
   'users/[id]/withdrawal/route.ts': all(OWNER, 'POST'),
   // 12번: 이용 제한·해제·알림 기록(로그인 차단과 그 해제·알림 기록은 DB 함수가 대표만 받는다), 메모 추가·지우기, 메모 가림(대표)

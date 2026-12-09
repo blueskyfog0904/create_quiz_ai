@@ -95,6 +95,8 @@ const SAMPLE_VALUES: Record<MemberNotificationPlaceholder, string | number> = {
   '{사유}': '환불 기간이 지난 요청입니다',
   '{기한}': '12월 8일(한국 시간)',
   '{건수}': 2,
+  '{과목}': '국어',
+  '{남은일수}': 7,
 }
 const SAMPLE_MARKET_REFUND = { requested_refund_credits: 4500, approved_refund_credits: 4000, allocated_items: [{ reissued: 1500 }] }
 

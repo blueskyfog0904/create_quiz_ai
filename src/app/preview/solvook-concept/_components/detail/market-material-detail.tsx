@@ -33,6 +33,7 @@ import {
 import {
   MarketPurchaseInfoSection,
 } from '@/components/market/market-purchase-info-section'
+import type { MarketPassItemDetailView } from '@/lib/market-pass-item-detail'
 
 interface MarketMaterialDetailProps {
   bundleOption: MarketBundlePublicSummary | null
@@ -50,6 +51,10 @@ interface MarketMaterialDetailProps {
   purchaseInfo: MarketPurchaseInfo
   // 19번: 상세 안내 문구·자료 정보 항목(DB). 읽지 못했으면 null — 자료 정보 표·학년/자료유형 배지·등록일 줄·요약 두 줄·샘플 버튼을 숨긴다.
   display: MarketItemDetailDisplay | null
+  // 32번 10-4: 회원권 안내 줄·[회원권으로 받기] 여부(DB 상태·문구로 서버가 정함). 없으면 지금 상세 그대로.
+  passView?: MarketPassItemDetailView | null
+  // 회원권으로 받을 수 있는 파일(passView.covered 일 때만 채운다)
+  passFiles?: MarketSubproductDownloadFile[]
 }
 
 function getStartingPrice(
@@ -84,6 +89,8 @@ export function MarketMaterialDetail({
   purchasePolicy,
   purchaseInfo,
   display,
+  passView = null,
+  passFiles = [],
 }: MarketMaterialDetailProps) {
   // 상품이 연결된 칸까지의 경로(depth1 → 연결 칸). 카테고리가 없거나 공개 트리에 없으면 빈 경로.
   const categoryPath = item.category_item_id ? findCategoryPath(categoryTree, item.category_item_id) ?? [] : []
@@ -156,6 +163,27 @@ export function MarketMaterialDetail({
                 {item.title}
               </span>
             </nav>
+            {/* 32번 10-4·8-1: 회원권 안내 줄(DB 문구). 다운로드에서 막혀 돌아온 안내(passBlock)가 맨 위다. */}
+            {passView && passView.notices.length > 0 ? (
+              <div className="mt-3 space-y-2">
+                {passView.notices.map((notice) => (
+                  <p
+                    key={notice.kind}
+                    role={notice.kind === 'passBlock' ? 'status' : undefined}
+                    className="break-keep rounded-[var(--studio-radius-control)] border border-[var(--studio-border)] bg-[var(--studio-primary-soft)] px-3 py-2 text-sm font-medium text-[var(--studio-ink)]"
+                  >
+                    {notice.href ? (
+                      <Link
+                        href={notice.href}
+                        className="rounded-sm underline underline-offset-2 outline-none hover:text-[var(--studio-primary)] focus-visible:ring-2 focus-visible:ring-[var(--studio-focus-ring)]"
+                      >
+                        {notice.text}
+                      </Link>
+                    ) : notice.text}
+                  </p>
+                ))}
+              </div>
+            ) : null}
           </StudioContainer>
         </section>
       )}
@@ -315,6 +343,9 @@ export function MarketMaterialDetail({
               purchasePolicy={purchasePolicy}
               itemTitle={item.title}
               display={display}
+              pass={passView?.covered
+                ? { downloadLabel: passView.passDownloadLabel, ownedFileNotice: passView.ownedFileNotice, files: passFiles }
+                : null}
             />
           </section>
 

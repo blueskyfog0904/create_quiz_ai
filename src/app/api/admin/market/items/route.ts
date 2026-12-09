@@ -6,6 +6,7 @@ import type { AdminPermissionRequirement } from '@/lib/admin-permissions'
 import { resolveAdminWorkspaceSubject } from '@/lib/admin-workspace'
 import { getMarketCategoryItemWorkspaceSubject, listMarketCategorySubtreeIdsForAdmin } from '@/lib/market-categories-server'
 import { createMarketItem, listMarketItemsForAdmin } from '@/lib/market-items-server'
+import { recordAdminAudit } from '@/lib/admin-audit-log-server'
 import { MARKET_IMAGE_NOT_FOUND_MESSAGE, isMarketImageReferenceError } from '@/lib/market-images-server'
 import { MARKET_CATEGORY_TREE_CACHE_TAG, MARKET_PUBLIC_LIST_CACHE_TAG } from '@/lib/market-images'
 import { MARKET_ITEM_SOURCE_MAX } from '@/lib/market-item-options'
@@ -40,6 +41,8 @@ const MarketItemSchema = z.object({
   status: z.enum(['draft', 'published', 'hidden', 'archived']).optional(),
   draftSource: z.enum(['manual', 'auto_upload']).optional(),
   isActive: z.boolean().optional(),
+  // 32번 8-4: '회원권 제외'. 없으면 DB 기본값(false — 포함)
+  passExcluded: z.boolean().optional(),
 })
 
 // 상품 등록·수정 권한(products.edit)을 공용 가드로 확인한다. 오류 응답은 이 route의 기존 형식을 따른다.
@@ -139,6 +142,7 @@ export async function POST(request: Request) {
       status: parsed.data.status ?? 'draft',
       draft_source: parsed.data.draftSource,
       is_active: parsed.data.isActive ?? true,
+      pass_excluded: parsed.data.passExcluded,
       created_by: user.id,
       updated_by: user.id,
     })
@@ -147,6 +151,22 @@ export async function POST(request: Request) {
     if (parsed.data.thumbnailImageId) revalidateTag(MARKET_PUBLIC_LIST_CACHE_TAG, { expire: 0 })
     // 공개 상품으로 만들면 칸별 상품 수가 바뀐다.
     if (parsed.data.status === 'published') revalidateTag(MARKET_CATEGORY_TREE_CACHE_TAG, { expire: 0 })
+
+    // 32번 8-4: 처음부터 '회원권 제외'로 만들면(기본값 포함과 다르면) 작업 기록에 남긴다.
+    if (item && item.pass_excluded === true) {
+      await recordAdminAudit({
+        actorId: user.id,
+        action: 'market_pass_item_exclusion_change',
+        targetType: 'market_item',
+        targetId: item.id,
+        details: {
+          title: item.title,
+          workspace_subject: item.workspace_subject,
+          before: { pass_excluded: false },
+          after: { pass_excluded: true },
+        },
+      })
+    }
 
     return NextResponse.json({ success: true, data: item }, { status: 201 })
   } catch (error) {

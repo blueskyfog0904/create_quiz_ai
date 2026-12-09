@@ -103,6 +103,32 @@ const CASES = [
   ['기한 지남 + 주문 정보 없음 → 기간 종료 안내가 먼저', { ...normal, entitlements: [period(entitlement, PAST), { ...entitlementB, source_order_id: null }] }, 'download_period_expired'],
 ]
 
+// 32번 8-1: 회원권 재료(그 회원·그 과목). route 는 개별 권한으로 받을 수 없을 때(주문 정보 없음 제외)만 회원권 함수를 부른다.
+const noPass = { hasActiveGrant: false, hasOnHoldGrant: false, cancelMarker: false, itemPassExcluded: false, todayItemIds: [], dailyLimit: 30 }
+const activePass = { ...noPass, hasActiveGrant: true }
+const OTHER_ITEMS = Array.from({ length: 30 }, (_, index) => `other-item-${index}`)
+const noEntitlement = { ...normal, entitlements: [] }
+// [이름, DB 상태, 개별 권한 사유, 회원권 결과]
+const PASS_CASES = [
+  ['회원권 없음 — 권한 없음은 지금 응답 그대로', { ...noEntitlement, pass: noPass }, 'no_entitlement', 'none'],
+  ['회원권으로 받기', { ...noEntitlement, pass: activePass }, 'no_entitlement', 'downloadable'],
+  ['환불된 권한 + 회원권', { ...normal, entitlements: [{ ...entitlement, status: 'refunded' }], pass: activePass }, 'entitlement_refunded', 'downloadable'],
+  ['개별 권한이 환불 심사 중 + 회원권 → 회원권으로(Q3)', { ...normal, refunds: [refund], pass: activePass }, 'pending_refund', 'downloadable'],
+  ['개별 권한 기한 종료 + 회원권 → 회원권으로(Q3)', { ...normal, entitlements: [period(entitlement, PAST)], pass: activePass }, 'download_period_expired', 'downloadable'],
+  ['개별 권한 기한 종료 + 회원권 없음 → 자료 보관함 303 그대로', { ...normal, entitlements: [period(entitlement, PAST)], pass: noPass }, 'download_period_expired', 'none'],
+  ['개별 권한으로 받을 수 있으면 회원권 함수를 부르지 않는다', { ...normal, pass: activePass }, null, undefined],
+  ['주문 정보 없음은 회원권으로 가리지 않는다', { ...normal, entitlements: [{ ...entitlement, source_order_id: null }], pass: activePass }, 'entitlement_order_missing', undefined],
+  ['하루 상한 도달', { ...noEntitlement, pass: { ...activePass, todayItemIds: OTHER_ITEMS } }, 'no_entitlement', 'daily_limit'],
+  ['하루 상한 도달이어도 오늘 받은 자료는 다시 받기', { ...noEntitlement, pass: { ...activePass, todayItemIds: [...OTHER_ITEMS.slice(1), ITEM_ID] } }, 'no_entitlement', 'downloadable'],
+  ['회원권 제외 상품', { ...noEntitlement, pass: { ...activePass, itemPassExcluded: true } }, 'no_entitlement', 'excluded'],
+  ['회원권 제외 상품 + 회원권 없음 → 지금 응답 그대로', { ...noEntitlement, pass: { ...noPass, itemPassExcluded: true } }, 'no_entitlement', 'none'],
+  ['환불 처리 중·확인 중 기간뿐', { ...noEntitlement, pass: { ...noPass, hasOnHoldGrant: true } }, 'no_entitlement', 'on_hold'],
+  ['기간 주문에 취소 표식', { ...noEntitlement, pass: { ...activePass, cancelMarker: true } }, 'no_entitlement', 'on_hold'],
+  ['숨김 상품 + 회원권 → 회원권 화면으로', { ...noEntitlement, item: { ...item, status: 'hidden' }, pass: activePass }, 'no_entitlement', 'item_not_available'],
+  ['숨김 상품 + 회원권 없음 → 지금 응답 그대로', { ...noEntitlement, item: { ...item, status: 'hidden' }, pass: noPass }, 'no_entitlement', 'none'],
+  ['보관 상품은 회원권이 있어도 404 그대로(D6)', { ...noEntitlement, item: { ...item, status: 'archived' }, pass: activePass }, 'item_unpublished', undefined],
+]
+
 // 관리자 조회(admin-orders-server.ts의 listMarketOrdersForAdmin)가 주문 A를 볼 때 만드는 입력과 같은 재료:
 // 회원이 그 상품에 가진 사용 가능 권한 전부 + 주문 A의 회수된 권한, 그리고 그 사용 가능 권한들의 주문에 걸린 v2 pending 환불.
 // (lib이 실제로 이렇게 만드는지는 tests/admin-market-orders-contract.test.mjs가 lib을 돌려 확인한다.)
@@ -122,12 +148,17 @@ const diagnose = (state) => {
       .filter((row) => row.target_kind === 'v2_order' && row.status === 'pending' && orderIds.includes(row.order_id))
       .map((row) => row.order_id),
     memberSuspension: state.memberSuspension ?? null,
+    pass: state.pass ?? null,
   })
 }
 
 test('진단: 현재 규칙이 구분하는 경우마다 사유가 맞다', () => {
   for (const [name, state, reason, orderId = ORDER_ID] of CASES) {
     assert.deepEqual(diagnose(state), { downloadable: reason === null, reason, entitlementOrderId: reason === null ? orderId : null }, name)
+  }
+  for (const [name, state, reason, passOutcome] of PASS_CASES) {
+    const expected = { downloadable: reason === null, reason, entitlementOrderId: reason === null ? ORDER_ID : null }
+    assert.deepEqual(diagnose(state), passOutcome === undefined ? expected : { ...expected, passOutcome }, name)
   }
   // 모든 사유 코드를 적어도 한 경우가 다루고, 한글 이름표가 있다.
   assert.deepEqual(
@@ -137,7 +168,10 @@ test('진단: 현재 규칙이 구분하는 경우마다 사유가 맞다', () =
 })
 
 // 회원에게 보이는 route 응답(상태 코드·오류 코드)과 진단 사유의 대응
-const ROUTE_RESPONSE = (reason) => {
+const ROUTE_RESPONSE = (reason, passOutcome) => {
+  // 32번: 회원권으로 받으면 302, 회원권 막힘은 303(상세·회원권 화면), 'none' 이면 지금 응답 그대로
+  if (passOutcome === 'downloadable') return [302, null]
+  if (passOutcome && passOutcome !== 'none') return [303, null]
   if (reason === null) return [302, null]
   if (reason === 'member_suspended') return [303, null]
   // 28번: 기한이 끝난 자료는 날 JSON 대신 자료 보관함으로 303 이동한다(안내 띠 — ?download=expired, 그 파일의 과목)
@@ -149,9 +183,32 @@ const ROUTE_RESPONSE = (reason) => {
 }
 
 // 실제 다운로드 route + 실제 market-items-server·market-purchase·market-refunds를, 조회 조건(eq·is)을 그대로 적용하는 가짜 DB로 돌린다.
+const PASS_BLOCK_LOCATION = {
+  daily_limit: `/items/${ITEM_ID}?subject=korean&passBlock=PASS_DAILY_LIMIT`,
+  excluded: `/items/${ITEM_ID}?subject=korean&passBlock=PASS_ITEM_EXCLUDED`,
+  on_hold: `/items/${ITEM_ID}?subject=korean&passBlock=PASS_ON_HOLD`,
+  item_not_available: '/mypage/passes?passBlock=PASS_ITEM_NOT_AVAILABLE',
+}
+
+function reserveMarketPassDownload(state, events, args) {
+  const pass = state.pass ?? noPass
+  assert.deepEqual([args.p_user_id, args.p_item_id, args.p_subproduct_file_id], [USER_ID, ITEM_ID, FILE_ID])
+  if (state.item.status !== 'published') return { ok: false, code: 'PASS_ITEM_NOT_AVAILABLE', hasActivePass: pass.hasActiveGrant }
+  if (pass.itemPassExcluded) return { ok: false, code: 'PASS_ITEM_EXCLUDED', hasActivePass: pass.hasActiveGrant, subject: 'korean' }
+  if (!pass.hasActiveGrant) return { ok: false, code: pass.hasOnHoldGrant ? 'PASS_ON_HOLD' : 'PASS_NONE', hasActivePass: false, subject: 'korean' }
+  if (pass.cancelMarker) return { ok: false, code: 'PASS_ON_HOLD', hasActivePass: true, subject: 'korean' }
+  const today = new Set(pass.todayItemIds)
+  if (!today.has(ITEM_ID) && today.size >= pass.dailyLimit) {
+    return { ok: false, code: 'PASS_DAILY_LIMIT', used: today.size, limit: pass.dailyLimit, subject: 'korean', hasActivePass: true }
+  }
+  events.push('pass-recorded')
+  return { ok: true, event_id: 'ev', grant_id: 'g', used: today.size + 1, limit: pass.dailyLimit, subject: 'korean', storage_bucket: 'market-files', storage_path: 'a/b.pdf' }
+}
+
 async function runDownloadRoute(state) {
   const events = []
   const recorded = []
+  const rpcCalls = []
   const tables = {
     market_items: [state.item],
     market_subproduct_files: [state.file],
@@ -171,6 +228,12 @@ async function runDownloadRoute(state) {
       (name !== 'eq' && name !== 'is') || row[column] === value
     )))
     return { data: ops.some(([name]) => name === 'maybeSingle') ? rows[0] ?? null : rows, error: null }
+  }, {
+    rpc: (name, args) => {
+      rpcCalls.push(name)
+      assert.equal(name, 'reserve_market_pass_download')
+      return { data: reserveMarketPassDownload(state, events, args), error: null }
+    },
   })
   client.storage = {
     from: () => ({
@@ -222,14 +285,20 @@ async function runDownloadRoute(state) {
   const response = await route.GET(request, { params: Promise.resolve({ itemId: ITEM_ID }) })
   if (response.status === 303) {
     const location = new URL(response.headers.get('location'))
+    const passOutcome = state.pass ? diagnose(state).passOutcome : undefined
     if (state.memberSuspension?.blocksDownload) {
       assert.equal(location.pathname, '/mypage/restriction')
+    } else if (passOutcome && passOutcome !== 'none' && passOutcome !== 'downloadable') {
+      assert.equal(`${location.pathname}${location.search}`, PASS_BLOCK_LOCATION[passOutcome])
     } else {
       assert.equal(`${location.pathname}${location.search}`, '/library?subject=korean&download=expired')
     }
   }
-  return { status: response.status, code: response.status === 302 || response.status === 303 ? null : (await response.json()).error.code, events, recorded }
+  return { status: response.status, code: response.status === 302 || response.status === 303 ? null : (await response.json()).error.code, events, recorded, rpcCalls }
 }
+
+// route 가 회원권 함수를 부르는 개별 권한 사유(주문 정보 없음·파일 없음 등은 부르지 않는다)
+const PASS_CHECKED_REASONS = new Set(['no_entitlement', 'entitlement_refunded', 'entitlement_revoked', 'pending_refund', 'download_period_expired'])
 
 test('진단은 회원 다운로드 route의 응답과 경우마다 일치하고, route는 권한 반환 순서와 무관하게 같은 결과를 낸다', async () => {
   for (const [name, state, reason, orderId = ORDER_ID] of CASES) {
@@ -239,6 +308,8 @@ test('진단은 회원 다운로드 route의 응답과 경우마다 일치하고
       assert.deepEqual([result.status, result.code], ROUTE_RESPONSE(reason), name)
       // 허용될 때만 서명 URL을 만들고 다운로드 기록을 남긴다.
       assert.deepEqual(result.events, reason === null ? ['signed-url', 'download-recorded'] : [], name)
+      // 32번: 회원권이 없는 회원은 회원권 함수가 PASS_NONE 을 돌려 응답이 지금과 같다. 함수는 개별 권한으로 받을 수 없을 때만 부른다.
+      assert.deepEqual(result.rpcCalls, PASS_CHECKED_REASONS.has(reason) ? ['reserve_market_pass_download'] : [], name)
       if (reason === null) {
         // 다운로드 기록은 실제로 쓰인 권한과 그 주문에 남는다(환불 심사 중인 주문에는 남지 않는다) — 진단이 알린 주문과 같다.
         const [event] = result.recorded
@@ -249,6 +320,19 @@ test('진단은 회원 다운로드 route의 응답과 경우마다 일치하고
         assert.equal(diagnose(state).entitlementOrderId, event.order_id, name)
       }
     }
+  }
+})
+
+test('32번: 회원권 재료를 넣은 진단은 route 응답(302·303·지금 응답)과 경우마다 일치하고, 회원권은 기록 뒤 서명 URL', async () => {
+  for (const [name, state, reason, passOutcome] of PASS_CASES) {
+    const result = await runDownloadRoute(state)
+    assert.deepEqual([result.status, result.code], ROUTE_RESPONSE(reason, passOutcome), name)
+    assert.deepEqual(result.rpcCalls, passOutcome === undefined ? [] : ['reserve_market_pass_download'], name)
+    const expectedEvents = reason === null
+      ? ['signed-url', 'download-recorded']
+      : passOutcome === 'downloadable' ? ['pass-recorded', 'signed-url'] : []
+    // 회원권 다운로드 기록(DB 함수)이 서명 URL 보다 먼저이고, 주문 기록(subproduct_file)은 남기지 않는다. 막힘은 기록·서명 URL 모두 없음.
+    assert.deepEqual(result.events, expectedEvents, name)
   }
 })
 

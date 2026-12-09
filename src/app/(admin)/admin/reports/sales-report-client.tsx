@@ -20,6 +20,7 @@ import {
   SALES_REPORT_CONTENT_TEXT_KEYS,
   SALES_REPORT_KINDS,
   SALES_REPORT_KIND_LABELS,
+  SUBJECT_LABELS,
   buildCreditRows,
   buildUsageRows,
   describeChargeWarnings,
@@ -27,7 +28,9 @@ import {
   mergeBreakdowns,
   salesReportMonthRange,
   sumChargeDays,
+  sumMarketPassLines,
   type CreditRow,
+  type MarketPassLine,
   type SalesReportContent,
   type SalesReportContentTextKey,
   type SalesReportKind,
@@ -72,6 +75,33 @@ const usageColumns: AdminDataTableColumn<UsageRow>[] = [
   { key: 'fraction', header: '끝수', numeric: true, cell: (row) => (row.fraction === null ? '–' : `${row.fraction}원`) },
 ]
 
+// 32번 회원권 구역: 과목별 결제·환불 합(건별 줄에서 센다)
+type PassSubjectRow = { subject: string; paymentCount: number; paymentAmount: number; refundCount: number; refundAmount: number }
+
+function passSubjectRows(lines: MarketPassLine[]): PassSubjectRow[] {
+  const map = new Map<string, PassSubjectRow>()
+  for (const line of lines) {
+    const subject = line.workspace_subject ?? ''
+    const row = map.get(subject) ?? { subject, paymentCount: 0, paymentAmount: 0, refundCount: 0, refundAmount: 0 }
+    if (line.line_kind === 'pass_payment') {
+      row.paymentCount += 1
+      row.paymentAmount += line.amount
+    } else {
+      row.refundCount += 1
+      row.refundAmount += line.amount
+    }
+    map.set(subject, row)
+  }
+  return [...map.values()].sort((a, b) => a.subject.localeCompare(b.subject))
+}
+
+const passSubjectColumns: AdminDataTableColumn<PassSubjectRow>[] = [
+  { key: 'subject', header: '과목', cell: (row) => (row.subject ? SUBJECT_LABELS[row.subject] ?? row.subject : '–') },
+  { key: 'payment', header: '결제', numeric: true, cell: (row) => `${formatCount(row.paymentCount, '건')} · ${formatWon(row.paymentAmount)}` },
+  { key: 'refund', header: '환불', numeric: true, cell: (row) => `${formatCount(row.refundCount, '건')} · ${formatWon(row.refundAmount)}` },
+  { key: 'net', header: '순매출', numeric: true, cell: (row) => formatWon(row.paymentAmount - row.refundAmount) },
+]
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="mb-8 space-y-3">
@@ -106,7 +136,7 @@ function PeriodPicker({ period }: { period: SalesReportPeriod | null }) {
 }
 
 // 내려받기: 공통 확인 창 → route(작업 기록이 남은 뒤에만 파일을 준다) → 파일 저장
-function DownloadButtons({ period, chargeUnavailable }: { period: SalesReportPeriod; chargeUnavailable: boolean }) {
+function DownloadButtons({ period, chargeUnavailable, passesUnavailable }: { period: SalesReportPeriod; chargeUnavailable: boolean; passesUnavailable: boolean }) {
   const { ask, dialog } = useAdminConfirm()
   const [busy, setBusy] = React.useState<SalesReportKind | null>(null)
   const [error, setError] = React.useState<string | null>(null)
@@ -151,7 +181,7 @@ function DownloadButtons({ period, chargeUnavailable }: { period: SalesReportPer
             type="button"
             variant="adminTable"
             size="sm"
-            disabled={busy !== null || (chargeUnavailable && (kind === 'summary' || kind === 'payments'))}
+            disabled={busy !== null || (chargeUnavailable && (kind === 'summary' || kind === 'payments')) || (passesUnavailable && kind === 'passes')}
             onClick={() => void download(kind)}
           >
             <Download aria-hidden="true" className="size-4" />
@@ -221,6 +251,24 @@ function ContentEditor({ content }: { content: SalesReportContent }) {
   )
 }
 
+function PassSection({ lines }: { lines: MarketPassLine[] }) {
+  const totals = sumMarketPassLines(lines)
+  return (
+    <>
+      <AdminMetricGrid>
+        <AdminMetricCard title="회원권 결제" value={formatWon(totals.paymentAmount)}
+          sub={`${formatCount(totals.paymentCount, '건')} · 부가세 ${formatWon(totals.paymentVat)} · 공급가액 ${formatWon(totals.paymentAmount - totals.paymentVat)}`} />
+        <AdminMetricCard title="회원권 환불" value={formatWon(totals.refundAmount)}
+          sub={`${formatCount(totals.refundCount, '건')} · 부가세 ${formatWon(totals.refundVat)}`} />
+        <AdminMetricCard title="회원권 순매출(결제 − 환불)" value={formatWon(totals.paymentAmount - totals.refundAmount)}
+          sub={`부가세 ${formatWon(totals.paymentVat - totals.refundVat)} · 공급가액 ${formatWon(totals.paymentAmount - totals.paymentVat - (totals.refundAmount - totals.refundVat))}`} />
+      </AdminMetricGrid>
+      <AdminDataTable caption="과목별 회원권 결제·환불" columns={passSubjectColumns} rows={passSubjectRows(lines)}
+        getRowKey={(row) => row.subject} state={lines.length > 0 ? undefined : <AdminTableState kind="empty" message="이 기간 회원권 결제·환불이 없습니다." />} />
+    </>
+  )
+}
+
 export function SalesReportClient({ period, overview, content, isOwner, loadError }: SalesReportClientProps) {
   const charge = overview?.charge ?? null
   const totals = charge ? sumChargeDays(charge.days) : null
@@ -252,7 +300,7 @@ export function SalesReportClient({ period, overview, content, isOwner, loadErro
       {period && overview ? (
         <>
           <Section title="내려받기">
-            <DownloadButtons period={period} chargeUnavailable={Boolean(overview.chargeUnavailable)} />
+            <DownloadButtons period={period} chargeUnavailable={Boolean(overview.chargeUnavailable)} passesUnavailable={!overview.passes} />
           </Section>
 
           <Section title="결제 기준(원)">
@@ -273,6 +321,15 @@ export function SalesReportClient({ period, overview, content, isOwner, loadErro
               </>
             ) : (
               <AdminTableState kind="error" message="결제 기준 숫자를 낼 수 없습니다." />
+            )}
+          </Section>
+
+          <Section title="회원권(원)">
+            <p className="text-sm text-[var(--studio-muted)]">연간 회원권 결제·환불입니다. 충전 결제 기준 숫자와 따로 셉니다(위 결제 기준에 들어가지 않음).</p>
+            {overview.passes ? (
+              <PassSection lines={overview.passes} />
+            ) : (
+              <AdminTableState kind="error" message={overview.passesUnavailable ?? '회원권 결제·환불을 읽지 못했습니다.'} />
             )}
           </Section>
 

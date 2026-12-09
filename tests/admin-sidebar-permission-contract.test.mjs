@@ -75,6 +75,9 @@ test('대표는 모든 메뉴, staff는 받은 권한의 메뉴와 대시보드�
   assert.deepEqual(visibleMenus(staff('members.view', 'coupons.view', 'coupons.distribute')), ['/admin', '/admin/users', '/admin/coupons'])
   assert.deepEqual(visibleMenus(staff('coupons.view', 'coupons.distribute')), ['/admin'])
   assert.ok(!visibleMenus(staff('support.manage', 'orders.view', 'members.view', 'credits.view', 'refunds.market')).includes('/admin/coupons'))
+  // 32번 회원권: passes.view + orders.view + members.view 가 모두 있어야 보인다(DB market_pass_actor_allowed 와 같은 목록).
+  assert.deepEqual(visibleMenus(staff('orders.view', 'members.view', 'passes.view')), ['/admin', '/admin/users', '/admin/passes', '/admin/orders'])
+  assert.deepEqual(visibleMenus(staff('members.view', 'passes.view')), ['/admin', '/admin/users'])
 })
 
 test('사이드바: 권한 없는 메뉴를 숨기고, 메뉴 이름 바꾸기는 site.manage일 때만 보인다', () => {

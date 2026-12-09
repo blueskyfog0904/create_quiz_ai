@@ -12,6 +12,8 @@ interface MenuItem {
   emoji: string
 }
 
+const PASSES_MENU_HREF = '/mypage/passes'
+
 const MENU_GROUPS: readonly { label: string; items: readonly MenuItem[] }[] = [
   {
     label: '내 자료',
@@ -25,6 +27,8 @@ const MENU_GROUPS: readonly { label: string; items: readonly MenuItem[] }[] = [
     items: [
       { href: '/mypage/credits', label: '크레딧 관리', emoji: '🪙' },
       { href: '/mypage/payments', label: '결제 내역', emoji: '🧾' },
+      // 32번 연간 회원권(계획 10-1 — 메뉴 이름표는 코드 고정, D13 예외)
+      { href: PASSES_MENU_HREF, label: '회원권', emoji: '🎫' },
     ],
   },
   {
@@ -49,13 +53,17 @@ function isActive(pathname: string, href: string) {
 }
 
 // 12번: 이용 제한 안내 화면 메뉴는 정지 중일 때만(탈퇴 앞에 둔다). 이름은 정책 문구(안내 화면 제목)로 받는다.
-export function MypageSideNav({ restrictionLabel = null }: { restrictionLabel?: string | null }) {
+// 32번: 회원권 메뉴는 showPasses 일 때만(회원 공개 꺼짐이면 관리자 계정·회원권 기록 있는 회원만 — isMarketPassVisible).
+export function MypageSideNav({ restrictionLabel = null, showPasses = false }: { restrictionLabel?: string | null; showPasses?: boolean }) {
   const pathname = usePathname()
+  const baseGroups = showPasses
+    ? MENU_GROUPS
+    : MENU_GROUPS.map((group) => ({ ...group, items: group.items.filter((item) => item.href !== PASSES_MENU_HREF) }))
   const groups = restrictionLabel
-    ? MENU_GROUPS.map((group, index) => (index === MENU_GROUPS.length - 1
+    ? baseGroups.map((group, index) => (index === baseGroups.length - 1
       ? { ...group, items: [...group.items.slice(0, -1), { href: MEMBER_RESTRICTION_PAGE_PATH, label: restrictionLabel, emoji: '⚠️' }, ...group.items.slice(-1)] }
       : group))
-    : MENU_GROUPS
+    : baseGroups
 
   return (
     <nav aria-label="마이페이지 메뉴" className="mb-6 lg:mb-0">

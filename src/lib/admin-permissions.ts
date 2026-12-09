@@ -60,6 +60,14 @@ export const ADMIN_PERMISSIONS = {
   'coupons.distribute': { label: '쿠폰 번호 가져가기', requires: ['members.view', 'coupons.view'], limits: {} },
   'coupons.manage': { label: '쿠폰 발급·관리', requires: ['members.view', 'coupons.view'], limits: {} },
   'coupons.limits.manage': { label: '쿠폰 상한 설정 변경(직원)', requires: ['members.view', 'coupons.view'], limits: {} },
+  // 32번 묶음(연간 회원권, 계획 4-6): requires 는 평평하게. DB 함수 market_pass_actor_allowed 도 같은 목록을 본다.
+  // 환불 확정·거절·회수 등 '대표만' 동작은 권한 항목이 아니라 owner 로 가른다(DB 가 다시 본다).
+  'passes.view': { label: '회원권 보기(상품·설정·회원별 기간·결제·환불 목록)', requires: ['orders.view', 'members.view'], limits: {} },
+  'passes.manage': {
+    label: '회원권 상품·설정·문구 변경, 주문 수동 확인',
+    requires: ['orders.view', 'members.view', 'passes.view'],
+    limits: {},
+  },
 } as const satisfies Record<string, AdminPermissionDefinition>
 
 export type AdminPermissionKey = keyof typeof ADMIN_PERMISSIONS

@@ -11,7 +11,9 @@ import {
   selectDisplayBalance,
 } from '@/lib/credit-balance'
 import { countMarketLibraryItemsForUser } from '@/lib/market-items-server'
+import { getMarketPassStatusForRequest, readMarketPassContent } from '@/lib/market-pass-server'
 import { MypageLogoutButton } from './_components/mypage-logout-button'
+import { MypagePassCard } from './passes/_components/mypage-pass-card'
 
 export const metadata: Metadata = {
   title: '마이페이지',
@@ -36,11 +38,14 @@ export default async function MypageHomePage() {
 
   const supabase = await createClient()
 
-  const [{ data: profile }, { data: userResult }, snapshot, purchasedCounts] = await Promise.all([
+  const [{ data: profile }, { data: userResult }, snapshot, purchasedCounts, passStatus, passContent] = await Promise.all([
     supabase.from('profiles').select('created_at, display_tag').eq('id', userId).single(),
     supabase.auth.getUser(),
     getCreditBalanceSnapshot(userId),
     countMarketLibraryItemsForUser(userId),
+    // 32번 회원권 카드: 읽지 못하면(DB 적용 전 포함) 카드를 감춘다
+    getMarketPassStatusForRequest(userId).catch(() => null),
+    readMarketPassContent(),
   ])
 
   if (snapshot.hasMismatch) {
@@ -126,6 +131,8 @@ export default async function MypageHomePage() {
           개 · 자료 보관함 보기 →
         </span>
       </Link>
+
+      {passStatus ? <MypagePassCard status={passStatus} content={passContent} className={`${cardClassName} mt-5`} /> : null}
     </div>
   )
 }

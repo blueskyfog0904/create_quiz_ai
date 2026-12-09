@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/bypass'
 import {
   CREDIT_COLUMNS,
+  MARKET_PASS_COLUMNS,
   PAYMENT_COLUMNS,
   SALES_REPORT_CONTENT_SETTING_KEY,
   SALES_REPORT_QUERY_TIMEOUT_MS,
@@ -20,9 +21,11 @@ import {
   describeCreditWarnings,
   parseSalesReportContent,
   sumChargeDays,
+  sumMarketPassLines,
   sumPaymentLines,
   type ChargeDaily,
   type CreditFlow,
+  type MarketPassLine,
   type PaymentLine,
   type SalesReportContent,
   type SalesReportKind,
@@ -59,6 +62,8 @@ export const fetchChargeDaily = (period: SalesReportPeriod) => callReport<Charge
 export const fetchPaymentLines = (period: SalesReportPeriod) => callReport<PaymentLine[]>('report_payment_lines', period)
 export const fetchCreditFlow = (period: SalesReportPeriod) => callReport<CreditFlow>('report_credit_flow', period)
 export const fetchUsageValue = (period: SalesReportPeriod) => callReport<UsageValue>('report_credit_usage_value', period)
+// 32번 회원권 구역(11-6) — 충전 보고 함수와 따로 부른다(M3, service_role 만 EXECUTE)
+export const fetchMarketPassLines = (period: SalesReportPeriod) => callReport<MarketPassLine[]>('report_market_pass_lines', period)
 
 // ---------------------------------------------------------------------------------------------------------------
 // 설정 문구
@@ -91,10 +96,13 @@ export interface SalesReportOverview {
   chargeUnavailable: string | null
   credit: CreditFlow
   usage: UsageValue
+  // 32번 회원권 구역: 읽지 못하면 null + 안내(충전·크레딧 숫자는 그대로 보인다)
+  passes: MarketPassLine[] | null
+  passesUnavailable: string | null
 }
 
 export async function getSalesReportOverview(period: SalesReportPeriod): Promise<SalesReportOverview> {
-  const [charge, credit, usage] = await Promise.all([
+  const [charge, credit, usage, passes] = await Promise.all([
     fetchChargeDaily(period).then(
       (value) => ({ value, unavailable: null as string | null }),
       (error) => {
@@ -104,8 +112,22 @@ export async function getSalesReportOverview(period: SalesReportPeriod): Promise
     ),
     fetchCreditFlow(period),
     fetchUsageValue(period),
+    fetchMarketPassLines(period).then(
+      (value) => ({ value, unavailable: null as string | null }),
+      (error: unknown) => {
+        console.error('[sales-report] 회원권 줄을 읽지 못했습니다.', error instanceof Error ? error.message : String(error))
+        return { value: null, unavailable: '회원권 결제·환불을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.' }
+      }
+    ),
   ])
-  return { charge: charge.value, chargeUnavailable: charge.unavailable, credit, usage }
+  return {
+    charge: charge.value,
+    chargeUnavailable: charge.unavailable,
+    credit,
+    usage,
+    passes: passes.value,
+    passesUnavailable: passes.unavailable,
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -150,6 +172,20 @@ export async function buildSalesReportFile(kind: SalesReportKind, period: SalesR
     } else {
       csv = buildCsv(head(warnings), PAYMENT_COLUMNS, lines)
       rowCount = lines.length
+    }
+  } else if (kind === 'passes') {
+    // 32번 회원권 결제·환불 건별(충전 요약·건별과 따로 — 충전 검산에 넣지 않는다)
+    const lines = await fetchMarketPassLines(period)
+    const passTotals = sumMarketPassLines(lines)
+    csv = buildCsv(head([]), MARKET_PASS_COLUMNS, lines)
+    rowCount = lines.length
+    totals = {
+      paymentCount: passTotals.paymentCount,
+      paymentAmount: passTotals.paymentAmount,
+      paymentVat: passTotals.paymentVat,
+      refundCount: passTotals.refundCount,
+      refundAmount: passTotals.refundAmount,
+      netAmount: passTotals.paymentAmount - passTotals.refundAmount,
     }
   } else if (kind === 'credits') {
     const flow = await fetchCreditFlow(period)

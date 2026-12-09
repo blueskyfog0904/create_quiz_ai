@@ -72,6 +72,8 @@ export interface WithdrawalRefundPeriod {
   blockedUntil: string | null
   refundDays: number
   inBuffer: boolean
+  // 32번: 회원권 기간이면 'market_pass'(없으면 충전). 판정은 같은 키(blockedUntil·inBuffer)로 하고 이름표만 다르다(계획 7-7).
+  kind?: 'market_pass'
 }
 
 export interface WithdrawalBreakdownItem {
@@ -203,7 +205,7 @@ export const MEMBER_WITHDRAWAL_ERRORS: Record<string, { status: number; message:
   MEMBER_WITHDRAW_ACTOR_NOT_OWNER: { status: 403, message: '대표 계정만 처리할 수 있습니다. 본인 계정은 처리할 수 없습니다.' },
   MEMBER_WITHDRAW_SELF_NOT_ALLOWED: { status: 409, message: '지금은 이 화면에서 탈퇴할 수 없습니다. 새로고침해 안내를 확인해 주세요.' },
   MEMBER_WITHDRAW_IN_PROGRESS: { status: 409, message: '진행 중인 결제나 환불이 있어 지금은 탈퇴할 수 없습니다.', blockReason: 'IN_PROGRESS' },
-  MEMBER_WITHDRAW_REFUND_PERIOD_OPEN: { status: 409, message: '환불 기간이 남은 충전 건이 있어 지금은 탈퇴할 수 없습니다.', blockReason: 'REFUND_PERIOD_OPEN' },
+  MEMBER_WITHDRAW_REFUND_PERIOD_OPEN: { status: 409, message: '환불 기간이 남은 결제(충전·회원권)가 있어 지금은 탈퇴할 수 없습니다.', blockReason: 'REFUND_PERIOD_OPEN' },
   MEMBER_WITHDRAW_PROVIDER_UNVERIFIED: { status: 409, message: '결제 결과를 확인해야 하는 주문이 있습니다. 페이앱 판매자 화면에서 결제 없음을 확인한 뒤 체크해 주세요.', blockReason: 'PROVIDER_UNVERIFIED' },
   MEMBER_WITHDRAW_REDACTION_REQUIRED: { status: 409, message: '가림 확인이 필요한 문의·환불 기록이 있습니다. [가림] 또는 [확인함]을 먼저 해 주세요.', blockReason: 'REDACTION_REQUIRED' },
   MEMBER_WITHDRAW_REQUEST_INVALID: { status: 409, message: '탈퇴 요청이 없거나 상태가 바뀌었습니다. 새로고침해 주세요. 이메일·전화 요청에 유료 소멸분이 있으면 고지 발송·회신 시각을 먼저 기록해야 합니다.' },
