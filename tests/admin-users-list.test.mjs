@@ -13,7 +13,7 @@ const profile = (index) => ({
 })
 
 // total: 조건에 맞는 전체 회원 수, sources: credit_sources 응답, sourcesError: 잔액 조회 오류
-function loadUsers({ total = 0, sources = [], sourcesError = null } = {}) {
+function loadUsers({ total = 0, sources = [], sourcesError = null, rpc } = {}) {
   const queries = []
   const { client } = createFakeAdmin(({ table, ops }) => {
     queries.push({ table, ops })
@@ -29,7 +29,7 @@ function loadUsers({ total = 0, sources = [], sourcesError = null } = {}) {
       return sourcesError ? { data: null, error: { message: sourcesError } } : { data: sources, error: null }
     }
     return { data: [], error: null }
-  })
+  }, { rpc })
   const errors = []
   const users = load('src/lib/admin-users-server.ts', {
     '@/lib/supabase/bypass': { createAdminClient: () => client },
@@ -119,4 +119,49 @@ test('화면: 없는 표·전체 컬럼 조회·화면 안 검색·고정 페이
   assert.match(client, /user\.credit_balance === null \? '잔액 확인 불가'/)
   assert.match(client, /onSuccess=\{\(\) => router\.refresh\(\)\}/)
   assert.match(client, /query \|\| suspendedOnly \? '검색 결과가 없습니다\.' : '가입한 사용자가 없습니다\.'/)
+})
+
+test('메일 인증 대기: 이 페이지 회원 id 로 DB 함수에 묻고, 결과에 든 회원만 표시한다', async () => {
+  const calls = []
+  const { users } = loadUsers({
+    total: 2,
+    rpc: (name, args) => { calls.push({ name, args }); return { data: [profile(1).id], error: null } },
+  })
+  const result = await users.listAdminUsers({})
+  assert.deepEqual(result.users.map((user) => user.email_unconfirmed), [false, true])
+  assert.deepEqual(calls, [{ name: 'unconfirmed_signup_user_ids', args: { p_user_ids: [profile(0).id, profile(1).id] } }])
+})
+
+test('메일 인증 여부를 못 읽으면(DB 함수 적용 전 등) null 로 두고 목록은 그대로 보여 준다', async () => {
+  const { users, errors } = loadUsers({ total: 2, rpc: () => ({ data: null, error: { code: 'PGRST202', message: 'function not found' } }) })
+  const result = await users.listAdminUsers({})
+  assert.equal(result.users.length, 2)
+  assert.deepEqual(result.users.map((user) => user.email_unconfirmed), [null, null])
+  assert.equal(errors.length, 1)
+  const client = read('src/app/(admin)/admin/users/users-client.tsx')
+  assert.match(client, /\{user\.email_unconfirmed && \(\s*<AdminStatusBadge label="메일 인증 대기"/)
+})
+
+test('정리 마이그레이션: 7일·매일 1회, 인증 전·로그인 없음·이메일만·관리자 아님, 재발송 시각 기준, 권한 제한', () => {
+  const sql = read('supabase/migrations/20270101100000_unconfirmed_signup_cleanup.sql')
+  assert.match(sql, /'unconfirmed-signup-cleanup-daily',\s*'40 18 \* \* \*',\s*\$cron\$SELECT public\.purge_unconfirmed_signups\(7\);\$cron\$/)
+  const purge = sql.slice(sql.indexOf('CREATE FUNCTION public.purge_unconfirmed_signups'), sql.indexOf('$fn_purge_unconfirmed_signups$;'))
+  for (const rule of [/u\.email_confirmed_at IS NULL/, /u\.last_sign_in_at IS NULL/, /u\.invited_at IS NULL/,
+    /GREATEST\(u\.created_at, COALESCE\(u\.confirmation_sent_at, u\.created_at\), COALESCE\(u\.recovery_sent_at, u\.created_at\)\) < v_cutoff/,
+    /i\.provider = 'email'/, /i\.provider <> 'email'/, /p\.is_admin IS TRUE/, /EXCEPTION WHEN OTHERS THEN/, /SET lock_timeout TO '3s'/]) {
+    assert.match(purge, rule)
+  }
+  // 삭제 문에서 조건을 다시 본다
+  assert.match(purge, /DELETE FROM auth\.users u\s+WHERE u\.id = v_id\s+AND u\.email_confirmed_at IS NULL\s+AND u\.last_sign_in_at IS NULL/)
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.purge_unconfirmed_signups\(integer\) FROM PUBLIC, anon, authenticated, service_role;/)
+  assert.doesNotMatch(sql, /GRANT EXECUTE ON FUNCTION public\.purge_unconfirmed_signups/)
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.unconfirmed_signup_user_ids\(uuid\[\]\) TO service_role;/)
+  // 대시보드 보고 함수는 21번 금지어(email 등)를 본문에 쓰지 않는다
+  const report = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.report_activity_daily'), sql.indexOf('$fn_report_activity_daily$;', sql.indexOf('CREATE OR REPLACE FUNCTION public.report_activity_daily') + 200))
+  assert.doesNotMatch(report.slice(report.indexOf('AS $fn_report_activity_daily$')), /email|phone|display_tag|payment_orders/)
+  assert.equal((report.match(/unconfirmed_signup_user_ids\(NULL\)/g) ?? []).length, 2)
+  const down = read('supabase/rollback/20270101100000_unconfirmed_signup_cleanup_down.sql')
+  assert.match(down, /cron\.unschedule/)
+  assert.match(down, /DROP FUNCTION IF EXISTS public\.purge_unconfirmed_signups\(integer\);/)
+  assert.doesNotMatch(down, /unconfirmed_signup_user_ids\(NULL\)/)
 })

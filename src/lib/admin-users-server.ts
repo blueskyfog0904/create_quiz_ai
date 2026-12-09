@@ -20,6 +20,8 @@ export interface AdminUserListItem {
   credit_balance: number | null
   // 12번: 지금 정지 중(이용 제한·로그인 차단)인지. 읽지 못했으면 null(배지 없이 '확인 불가').
   suspended: boolean | null
+  // 메일 인증을 아직 안 한 계정(로그인 불가). 이메일로만 가입한 계정은 7일 지나면 DB 작업이 지운다. 읽지 못했으면 null(화면은 배지를 붙이지 않는다).
+  email_unconfirmed: boolean | null
 }
 
 export interface AdminUserListResult {
@@ -64,6 +66,15 @@ async function readActiveSuspendedUserIds(userIds?: string[]) {
   const { data, error } = await builder
   if (error) throw new Error(error.message)
   return new Set((data ?? []).map((row: { user_id: string }) => row.user_id))
+}
+
+// 메일 인증 대기 회원 id(auth.users 는 service_role 도 직접 못 읽어 DB 함수로 묻는다). 함수가 아직 없으면(DB 미적용) 오류.
+async function readUnconfirmedUserIds(userIds: string[]) {
+  const { data, error } = await (createAdminClient() as unknown as SupabaseClient)
+    .rpc('unconfirmed_signup_user_ids', { p_user_ids: userIds })
+  if (error) throw new Error(error.message)
+  // SETOF uuid 는 ["uuid", ...] 로 온다(객체로 오더라도 첫 값을 쓴다).
+  return new Set(((data ?? []) as unknown[]).map((row) => String(row !== null && typeof row === 'object' ? Object.values(row)[0] : row)))
 }
 
 export async function listAdminUsers(input: { q?: string | null; page?: unknown; pageSize?: unknown; suspended?: unknown }): Promise<AdminUserListResult> {
@@ -143,11 +154,23 @@ export async function listAdminUsers(input: { q?: string | null; page?: unknown;
     }
   }
 
+  let unconfirmed: Set<string> | null = new Set()
+  if (userIds.length > 0) {
+    try {
+      unconfirmed = await readUnconfirmedUserIds(userIds)
+    } catch (error) {
+      // 인증 여부를 못 읽어도 회원 목록은 보여 준다(배지만 빠진다).
+      console.error('[admin-users] 메일 인증 여부를 읽지 못했습니다.', { message: error instanceof Error ? error.message : String(error) })
+      unconfirmed = null
+    }
+  }
+
   return {
     users: profiles.map((profile) => ({
       ...profile,
       credit_balance: balances ? balances.get(profile.id) ?? 0 : null,
       suspended: suspended ? suspended.has(profile.id) : null,
+      email_unconfirmed: unconfirmed ? unconfirmed.has(profile.id) : null,
     })),
     totalCount: pagination.totalCount,
     page: pagination.page,

@@ -90,6 +90,10 @@ export function UsersClient({ users, totalCount, page, pageSize, query, suspende
             {user.suspended === null && (
               <AdminStatusBadge label="정지 여부 확인 불가" tone="neutral" />
             )}
+            {/* 메일 인증 전(로그인 불가, 이메일 가입 계정은 7일 지나면 자동 삭제). 읽지 못하면(null) 표시하지 않는다(DB 함수 적용 전에도 목록이 어지럽지 않게). */}
+            {user.email_unconfirmed && (
+              <AdminStatusBadge label="메일 인증 대기" tone="warning" />
+            )}
             {user.withdrawn_at && (
               <AdminStatusBadge label={`탈퇴 ${new Date(user.withdrawn_at).toLocaleDateString('ko-KR')}`} tone={adminStatusTone('member', 'withdrawn')} />
             )}
