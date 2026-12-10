@@ -54,6 +54,8 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
     )
     const selected = plans.find((plan) => plan.id === selectedId) ?? null
     const selectedBonus = selected ? getChargePlanBonus(selected.price, selected.credits) : null
+    // 추가 증정 % 배지의 숫자 크기 기준: 상품 중 가장 큰 증정 비율(DB 상품 값에서 계산).
+    const maxBonusPercent = Math.max(0, ...plans.map((plan) => getChargePlanBonus(plan.price, plan.credits)?.percent ?? 0))
     // 안내 문구(환불 정책 포함)를 읽지 못했으면 환불 조건을 보여 주지 않은 채 결제로 가지 않게 결제를 막는다.
     const purchaseBlocked = copy === null
 
@@ -151,6 +153,22 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                                 // 작은 글씨는 요금제의 설명(관리자 요금제 화면에서 고침). 상품명은 충전 화면에 그리지 않는다(대표 결정 2026-12-02 —
                                 // 결제 내역·결제창 상품명·관리자 화면에서만 쓴다). 설명이 없으면 줄을 그리지 않는다.
                                 const subline = plan.description?.trim() ?? ''
+                                // 추가 증정 비율(결제 요약과 같은 값 — 내림한 정수 %). 1% 미만이면 그리지 않는다.
+                                // 모양은 상품 배지와 같은 연한 바탕 + 앞 이모지(Microsoft Fluent Emoji, MIT).
+                                // 숫자는 증정 비율에 비례해 커진다(가장 큰 비율 상품이 22px, 0%에 가까울수록 14px).
+                                // 숫자+%는 빨강으로 강조하고(대표 선택 2026-12-10), '추가'는 짙은 글씨로 구분한다.
+                                const bonusPercentBadge = bonus && bonus.percent > 0 ? (
+                                    <span className="inline-flex items-center gap-1 rounded-[var(--studio-radius-control)] bg-[var(--studio-highlight-soft)] px-2 py-1 text-sm font-semibold tabular-nums text-[var(--studio-text)] break-keep">
+                                        <Image src="/emoji/gem_stone_3d.png" alt="" width={18} height={18} className="size-[18px] shrink-0" />
+                                        <span
+                                            className="[font-family:var(--studio-font-price)] font-extrabold leading-none text-red-600"
+                                            style={{ fontSize: `${14 + (8 * bonus.percent) / Math.max(maxBonusPercent, 1)}px` }}
+                                        >
+                                            {bonus.percent}%
+                                        </span>
+                                        추가
+                                    </span>
+                                ) : null
 
                                 return (
                                     <label
@@ -179,6 +197,8 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                                         <span className="flex min-w-0 flex-1 flex-col gap-1">
                                             {subline && <span className="text-sm text-[var(--studio-muted)] break-keep">{subline}</span>}
                                             <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                                                {/* 금액·크레딧 묶음에 최소 너비를 줘 뒤의 추가 증정 배지가 줄마다 같은 자리에서 시작하게 한다(넓은 화면만). */}
+                                                <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:min-w-[18.5rem]">
                                                 <span className="[font-family:var(--studio-font-price)] text-2xl font-bold tabular-nums text-[var(--studio-ink)] sm:text-[1.75rem]">
                                                     {formatNumber(plan.price)}원
                                                 </span>
@@ -191,6 +211,8 @@ export function PricingClient({ plans, isLoggedIn, currentCredits, copy }: Prici
                                                         {formatNumber(plan.credits)} 크레딧
                                                     </span>
                                                 )}
+                                                </span>
+                                                {bonusPercentBadge}
                                                 {plan.badge_text && (
                                                     <span
                                                         className={`inline-flex max-w-full items-center gap-1 rounded-[var(--studio-radius-control)] px-2 py-1 text-sm font-semibold break-keep ${highlighted
